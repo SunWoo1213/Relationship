@@ -6,6 +6,7 @@ import { ApiError, checkAvailability, login, signup } from '@/api/client'
 import type { AvailabilityStatus } from '@/api/types'
 import { useAuth } from '@/auth'
 import { Button } from '@/components/ui/button'
+import { PRIVACY_NOTICE } from '@/lib/privacyNotice'
 import { cn } from '@/lib/utils'
 
 /** 프론트가 만드는 고정 문구. 규칙 숫자는 P9b 결정 A(아이디)·B(비밀번호)와 같다. */
@@ -70,6 +71,7 @@ export default function AuthScreen() {
   const [confirm, setConfirm] = useState('')
   const [nickname, setNickname] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
+  const [agreed, setAgreed] = useState(false) // 전송 고지 체크(CR-009) — 가입 때만 보이고, 체크 없이는 가입 버튼이 비활성이다.
   const [pending, setPending] = useState(false)
   // "중복 확인" 결과(칸마다). 결과가 어느 값에 대한 것인지는 지금 칸 값과 비교하지 않고, 값이 바뀌면 지운다(R4-6 ②).
   const [checks, setChecks] = useState<Record<CheckField, CheckResult | null>>({ username: null, nickname: null })
@@ -85,6 +87,7 @@ export default function AuthScreen() {
     setPassword('')
     setConfirm('')
     setNickname('')
+    setAgreed(false)
     latestValue.current.nickname = ''
     generation.current++
     setChecks({ username: null, nickname: null })
@@ -156,6 +159,8 @@ export default function AuthScreen() {
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
     if (pending) return
+    // 체크 없이 submit 이벤트가 와도(버튼 비활성을 거치지 않는 경로) 가입 요청은 0 이다.
+    if (isSignup && !agreed) return
     // 확인 칸이 다르면 요청을 보내지 않는다.
     if (isSignup && password !== confirm) {
       setNotice(AUTH_NOTICE.mismatch)
@@ -164,8 +169,10 @@ export default function AuthScreen() {
     setNotice(null)
     setPending(true)
     try {
-      // 가입 본문 = {username, nickname, password}(확인 칸 제외, 값은 입력 그대로 — 정규화는 서버). 중복 확인을 하지 않아도 막지 않는다(결정 AA).
-      const me = await (isSignup ? signup({ username, nickname, password }) : login({ username, password }))
+      // 가입 본문 = {username, nickname, password, privacy_notice_accepted}(네 키 — 확인 칸 제외, 값은 입력 그대로 — 정규화는 서버). 중복 확인을 하지 않아도 막지 않는다(결정 AA).
+      const me = await (isSignup
+        ? signup({ username, nickname, password, privacy_notice_accepted: true })
+        : login({ username, password }))
       signedIn(me)
     } catch (error) {
       setNotice(authFailureNotice(error))
@@ -179,7 +186,7 @@ export default function AuthScreen() {
         <h1 id="auth-title" className="mb-6 text-2xl font-semibold">
           {isSignup ? AUTH_NOTICE.titleSignup : AUTH_NOTICE.titleLogin}
         </h1>
-        <form onSubmit={(e) => void onSubmit(e)} className="flex flex-col gap-4">
+        <form id="auth-form" onSubmit={(e) => void onSubmit(e)} className="flex flex-col gap-4">
           <label className="flex flex-col gap-1.5 text-sm">
             {AUTH_NOTICE.username}
             <input
@@ -238,18 +245,32 @@ export default function AuthScreen() {
             </label>
           )}
           {isSignup && <p className="text-sm text-muted-foreground">{AUTH_NOTICE.rules}</p>}
+        </form>
+        {/* 고지 문단·체크·가입 버튼은 폼 밖에 두고 form 속성으로 잇는다 — 기존 "폼 안 입력 칸 순서" 시험(auth.test.tsx:305)을 건드리지 않기 위해서다. */}
+        <div className="mt-4 flex flex-col gap-4">
+          {isSignup && (
+            <div className="flex flex-col gap-2">
+              <p data-testid="privacy-notice" className="text-sm text-muted-foreground">
+                {PRIVACY_NOTICE.paragraph}
+              </p>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" name="privacy_notice" aria-required="true" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+                {PRIVACY_NOTICE.checkLabel}
+              </label>
+            </div>
+          )}
           {notice && (
             <p role="alert" className="text-sm text-destructive">
               {notice}
             </p>
           )}
-          <Button type="submit" disabled={pending}>
+          <Button type="submit" form="auth-form" disabled={pending || (isSignup && !agreed)}>
             {isSignup ? AUTH_NOTICE.submitSignup : AUTH_NOTICE.submitLogin}
           </Button>
           <Button type="button" variant="ghost" onClick={switchMode}>
             {isSignup ? AUTH_NOTICE.toLogin : AUTH_NOTICE.toSignup}
           </Button>
-        </form>
+        </div>
       </section>
     </main>
   )

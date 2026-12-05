@@ -71,6 +71,23 @@ export function onUnauthorized(listener: () => void): () => void {
   }
 }
 
+// --- 전역 "전송 고지 동의 필요" 신호 (P9d U9a) ---
+// 미동의 계정의 `POST /chat`·`/answers/{id}`·`/briefings/run` 은 403 `notice_required` 를 받는다 — 어느 호출이든 같은 안내 영역을 연다.
+const noticeRequiredListeners = new Set<() => void>()
+
+/** 403 `notice_required` 인가(상태 403 이어도 코드가 다르면 아니다). 화면이 일반 실패와 가르는 데 쓴다. */
+export function isNoticeRequiredError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403 && error.code === 'notice_required'
+}
+
+/** 403 notice_required 신호를 구독한다. 해제 함수를 돌려준다. */
+export function onNoticeRequired(listener: () => void): () => void {
+  noticeRequiredListeners.add(listener)
+  return () => {
+    noticeRequiredListeners.delete(listener)
+  }
+}
+
 function readErrorCode(body: unknown): string | null {
   if (typeof body !== 'object' || body === null || !('detail' in body)) return null
   const detail = (body as { detail: unknown }).detail
@@ -101,6 +118,9 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
     }
     if (response.status === 401 && options.signalUnauthorized !== false) {
       unauthorizedListeners.forEach((listener) => listener())
+    }
+    if (response.status === 403 && code === 'notice_required') {
+      noticeRequiredListeners.forEach((listener) => listener())
     }
     throw new ApiError(response.status, code)
   }
@@ -207,6 +227,11 @@ export function login(credentials: Credentials): Promise<MeOut> {
 /** 지금 로그인한 계정. 미로그인이면 401 ApiError. */
 export function getMe(): Promise<MeOut> {
   return apiFetch<MeOut>('/auth/me', { signalUnauthorized: false })
+}
+
+/** 전송 고지 동의(204, 본문 없음, 로그인 필수 — CR-009). */
+export function postPrivacyNotice(): Promise<void> {
+  return apiFetch<void>('/auth/privacy-notice', { method: 'POST' })
 }
 
 /**

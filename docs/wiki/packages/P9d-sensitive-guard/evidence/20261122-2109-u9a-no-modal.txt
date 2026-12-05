@@ -1,0 +1,12 @@
+# 명령: bash /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/nomodal.sh
+# 시각: 2026-11-22T21:09:07+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: de005a1 (dev2)
+# exit: 0
+# ---
+web/src/components/NoticePanel.tsx:2:// 화면 전체를 덮는 모달이 아니다 — 닫기·Esc·배경 덮기·inert 가 없고, 대화 목록은 그대로 읽을 수 있다.
+web/src/__tests__/notice.test.tsx:207:  it('안내 영역에는 모달·inert 가 없다(role=dialog·aria-modal·inert 속성 0)', async () => {
+web/src/__tests__/notice.test.tsx:212:    expect(document.querySelector('[aria-modal],[inert],[role="dialog"]')).toBeNull()
+web/src/__tests__/notice.test.tsx:332:  it('이동 링크·"AI 연결"·로그아웃에 disabled·inert 가 없고, 인물 카드 화면이 열린다', async () => {
+web/src/__tests__/notice.test.tsx:341:      expect(screen.getByRole('link', { name })).not.toHaveAttribute('inert')
+web/src/__tests__/notice.test.tsx:345:    expect(nav.closest('[inert]')).toBeNull()

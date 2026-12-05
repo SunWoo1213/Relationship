@@ -1,0 +1,50 @@
+# 명령: npm --prefix /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/web exec -- vitest run --root /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/web src/__tests__/zz-probe.test.tsx --reporter=dot
+# 시각: 2026-11-22T19:58:55+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: 2a9b65d (dev2)
+# exit: 0
+# ---
+
+ RUN  v5.0.4 /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/web
+
+stdout | src/__tests__/zz-probe.test.tsx > 탐침 > P1 jsdom: inert 가 걸린 채로 입력·Enter 를 하면 POST /chat 이 나가는가
+[P1] inert 속성: true · POST /chat 호출 수: 1
+
+·stdout | src/__tests__/zz-probe.test.tsx > 탐침 > P2 jsdom: 체크 없이 입력 칸에서 Enter 를 누르면 가입 요청이 나가는가
+[P2a] user-event Enter(체크 없음) 뒤 POST /auth/signup 호출 수: 0
+
+stderr | src/__tests__/zz-probe.test.tsx > 탐침 > P2 jsdom: 체크 없이 입력 칸에서 Enter 를 누르면 가입 요청이 나가는가
+An update to PersonsProvider inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to PersonsProvider inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stdout | src/__tests__/zz-probe.test.tsx > 탐침 > P2 jsdom: 체크 없이 입력 칸에서 Enter 를 누르면 가입 요청이 나가는가
+[P2b] submit 이벤트 직접(체크 없음) 뒤 POST /auth/signup 호출 수: 1 · 본문: {"username":"minji_01","nickname":"민지","password":"password-1","privacy_notice_accepted":true}
+
+stdout | src/__tests__/zz-probe.test.tsx > 탐침 > P3 jsdom: 모달이 뜬 뒤 포커스는 어디에 있는가
+[P3] activeElement: BODY · 모달 안인가: false
+
+··
+
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+   Start at  19:58:56
+   Duration  915ms (tests 50%, environment 25%, import 17%, setup 5%, transform 4%)
+

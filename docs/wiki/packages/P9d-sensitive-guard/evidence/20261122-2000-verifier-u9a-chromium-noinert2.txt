@@ -1,0 +1,24 @@
+# 명령: npm --prefix /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/web exec -- playwright test e2e/zz-probe.spec.ts --workers=1 -g B[12] --config /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/web/playwright.config.ts
+# 시각: 2026-11-22T20:00:35+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: 2a9b65d (dev2)
+# exit: 0
+# ---
+
+Running 2 tests using 1 worker
+
+(node:45782) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[B1] 처음 포커스: BODY
+[B1] Tab 정지 지점: ["BUTTON:동의하고 계속하기","BODY:\n    채팅인물브리핑","A:채팅","A:인물","A:브리핑","BUTTON:AI 연결","BUTTON:로그아웃","BUTTON:가","BUTTON:나","TEXTAREA:"]
+[B1] 칩 DOM 수: 1 · 접근성 트리의 로그아웃 버튼 수: 1
+[B1] POST /chat: 0 · POST /answers/3: 0 · POST /auth/logout: 0 · Enter 뒤 privacy-notice: 0
+[B1] 표 밖 요청: []
+[B1] #/briefings 로 옮긴 뒤 모달: 1 · 표 밖 요청: ["GET /api/briefings"]
+  ✓  1 ../../../../../private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/web/e2e/zz-probe.spec.ts:9:1 › B1 /auth/me notice_required:true — 모달 뒤 화면에 클릭·키보드로 닿을 수 있는가 (457ms)
+[B2] 모달 직후 포커스: TEXTAREA · 첫 전송 수: 1 · 키보드 재시도 뒤 POST /chat: 2 · privacy-notice: 0
+[B2] 동의 뒤 POST /chat: 2 · 입력 칸 값: ""
+[B2] 동의 뒤 화면 글자: "채팅\n첫 문장\n둘째 문장\n\n요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요."
+  ✓  2 ../../../../../private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/web/e2e/zz-probe.spec.ts:51:1 › B2 대화 중 403 — 입력 칸에 포커스가 있던 채로 모달이 뜨면 키보드로 또 보낼 수 있는가 (816ms)
+
+  2 passed (3.5s)

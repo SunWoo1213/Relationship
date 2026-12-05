@@ -1,0 +1,71 @@
+# 명령: cd /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/web-mut && npx playwright test e2e/notice.spec.ts
+# 시각: 2026-11-22T21:15:42+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: de005a1 (dev2)
+# exit: 1
+# ---
+
+Running 6 tests using 4 workers
+
+(node:91672) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:91671) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:91669) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:91670) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  2 e2e/notice.spec.ts:154:1 › (다) 브리핑 화면: 잠금이면 "지금 브리핑" 이 비활성이고 강제로 눌러도 POST /briefings/run 은 0 이며 잠긴 이유 안내는 없다 (540ms)
+  ✓  4 e2e/notice.spec.ts:59:1 › (가) 잠금 상태: 안내 영역 네 요소가 보이고, 입력·Enter·보내기 버튼·칩을 강제로 눌러도 POST /chat·/answers 는 0 이다 (543ms)
+  ✘  1 e2e/notice.spec.ts:139:1 › (나-2) 처음부터 notice_required 인 채팅을 열고 Enter·Space 를 눌러도 동의 POST 는 0 이고 안내 영역이 그대로다 (533ms)
+  ✘  3 e2e/notice.spec.ts:102:1 › (나) 잠금 없이 시작 → 전송이 403 notice_required → 안내 영역, 일반 실패 문구 0, 문장이 입력 칸에 돌아오고, 포커스는 안내 제목이며, 실제 Enter 를 더 눌러도 동의 POST 0·POST /chat 은 1 그대로 (569ms)
+  ✓  6 e2e/notice.spec.ts:209:1 › (마) 동의하고 계속하기 → POST /auth/privacy-notice 1 → 안내 영역이 걷히고 → 문장을 보내면 POST /chat 1 (246ms)
+  ✓  5 e2e/notice.spec.ts:175:1 › (라) 잠금 중에도 인물 카드가 열리고, "AI 연결"으로 이동되며, 로그아웃이 된다 (325ms)
+
+
+  1) e2e/notice.spec.ts:102:1 › (나) 잠금 없이 시작 → 전송이 403 notice_required → 안내 영역, 일반 실패 문구 0, 문장이 입력 칸에 돌아오고, 포커스는 안내 제목이며, 실제 Enter 를 더 눌러도 동의 POST 0·POST /chat 은 1 그대로 
+
+    Error: 403 직후 Enter 로 동의가 나갔다
+
+    expect(received).toHaveLength(expected)
+
+    Expected length: 0
+    Received length: 1
+    Received array:  [{"body": undefined, "headers": {"accept": "*/*", "accept-language": "en-US", "origin": "http://localhost:4173", "referer": "http://localhost:4173/", "sec-ch-ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\", \"HeadlessChrome\";v=\"156\"", "sec-ch-ua-mobile": "?0", "sec-ch-ua-platform": "\"macOS\"", "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"}, "method": "POST", "path": "/api/auth/privacy-notice"}]
+
+      123 |   await page.keyboard.press('Enter')
+      124 |   await settle(page)
+    > 125 |   expect(api.callsTo('POST /api/auth/privacy-notice'), '403 직후 Enter 로 동의가 나갔다').toHaveLength(0)
+          |                                                                                  ^
+      126 |   await expect(page.getByRole('region', { name: TITLE })).toBeVisible()
+      127 |   // 잠긴 입력 칸을 눌러 실제 키로 다시 입력·Enter, 보내기 버튼 강제 클릭 — 호출 수는 그대로
+      128 |   await textarea.click({ force: true })
+        at /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/web-mut/e2e/notice.spec.ts:125:82
+
+    Error Context: test-results/notice--나-잠금-없이-시작-→-전송이-4-8f4eb-동의-POST-0·POST-chat-은-1-그대로/error-context.md
+
+  2) e2e/notice.spec.ts:139:1 › (나-2) 처음부터 notice_required 인 채팅을 열고 Enter·Space 를 눌러도 동의 POST 는 0 이고 안내 영역이 그대로다 
+
+    Error: 처음 열고 Enter·Space 로 동의가 나갔다
+
+    expect(received).toHaveLength(expected)
+
+    Expected length: 0
+    Received length: 1
+    Received array:  [{"body": undefined, "headers": {"accept": "*/*", "accept-language": "en-US", "origin": "http://localhost:4173", "referer": "http://localhost:4173/", "sec-ch-ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\", \"HeadlessChrome\";v=\"156\"", "sec-ch-ua-mobile": "?0", "sec-ch-ua-platform": "\"macOS\"", "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"}, "method": "POST", "path": "/api/auth/privacy-notice"}]
+
+      147 |   await page.keyboard.press('Space')
+      148 |   await settle(page)
+    > 149 |   expect(api.callsTo('POST /api/auth/privacy-notice'), '처음 열고 Enter·Space 로 동의가 나갔다').toHaveLength(0)
+          |                                                                                       ^
+      150 |   await expect(page.getByRole('region', { name: TITLE })).toBeVisible()
+      151 |   expectNoStrayRequests(api, baseURL!)
+      152 | })
+        at /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/web-mut/e2e/notice.spec.ts:149:87
+
+    Error Context: test-results/notice--나-2-처음부터-notice-re-21344--동의-POST-는-0-이고-안내-영역이-그대로다/error-context.md
+
+  2 failed
+    e2e/notice.spec.ts:102:1 › (나) 잠금 없이 시작 → 전송이 403 notice_required → 안내 영역, 일반 실패 문구 0, 문장이 입력 칸에 돌아오고, 포커스는 안내 제목이며, 실제 Enter 를 더 눌러도 동의 POST 0·POST /chat 은 1 그대로 
+    e2e/notice.spec.ts:139:1 › (나-2) 처음부터 notice_required 인 채팅을 열고 Enter·Space 를 눌러도 동의 POST 는 0 이고 안내 영역이 그대로다 
+  4 passed (3.1s)

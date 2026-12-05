@@ -1,0 +1,18 @@
+# 명령: npm --prefix web exec -- vitest run --root web
+# 시각: 2026-11-22T22:01:30+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: de005a1 (dev2)
+# exit: 0
+# ---
+
+ RUN  v5.0.4 /Users/sunwoo/Desktop/Portfolio/Relationship/web
+
+
+ Test Files  13 passed (13)
+      Tests  280 passed (280)
+   Start at  22:01:31
+   Duration  5.25s (tests 61%, environment 22%, import 9%, setup 4%, transform 3%)
+
+    Isolate  13 workers spawned · ~417ms startup each (spawn + environment, per file)
+             at least ~357ms faster with isolate: false — reuses workers across files instead of one per file
+

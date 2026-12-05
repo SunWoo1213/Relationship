@@ -1,0 +1,14 @@
+# 명령: git status --short -- web
+# 시각: 2026-11-22T19:52:41+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: 5fc2b79 (dev2)
+# exit: 0
+# ---
+ M web/src/__tests__/auth.test.tsx
+ M web/src/api/client.ts
+ M web/src/api/types.ts
+ M web/src/auth.tsx
+ M web/src/components/AppShell.tsx
+ M web/src/screens/AuthScreen.tsx
+?? web/src/__tests__/notice.test.tsx
+?? web/src/lib/privacyNotice.ts

@@ -1,0 +1,21 @@
+# 명령: python3 /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a2/compare_text.py
+# 시각: 2026-11-22T21:45:23+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: de005a1 (dev2)
+# exit: 0
+# ---
+privacyNotice.ts 한글 문자열 리터럴 수: 5
+문단: 301자 · NFC=True · 숨은 문자=0 · 구현 일치=True · notice.test 리터럴=True · notice.spec 리터럴=True
+체크: 20자 · NFC=True · 숨은 문자=0 · 구현 일치=True · notice.test 리터럴=True · notice.spec 리터럴=False
+제목: 8자 · NFC=True · 숨은 문자=0 · 구현 일치=True · notice.test 리터럴=True · notice.spec 리터럴=True
+잠금 안내: 22자 · NFC=True · 숨은 문자=0 · 구현 일치=True · notice.test 리터럴=True · notice.spec 리터럴=True
+버튼: 9자 · NFC=True · 숨은 문자=0 · 구현 일치=True · notice.test 리터럴=True · notice.spec 리터럴=True
+실패(결정 28 인용): 31자 · NFC=True · 숨은 문자=0 · 구현 일치=True · notice.test 리터럴=True · notice.spec 리터럴=True
+카드에 없는 privacyNotice.ts 리터럴: 없음
+AUTH_NOTICE.failed = '요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.'
+web/src/__tests__/notice.test.tsx — privacyNotice import: False · PRIVACY_NOTICE 사용: False
+web/e2e/notice.spec.ts — privacyNotice import: False · PRIVACY_NOTICE 사용: False
+--- 제품 코드에 더해진 줄 중 주석이 아닌 곳의 한글
+  합계: 0
+--- 금지 표현 정의: app/briefing/types.py:242:BRIEFING_FORBIDDEN_EXPRESSIONS: tuple[str, ...] = (
+  금지 표현 수: 14 · 문구 6개에서 걸린 것: 없음

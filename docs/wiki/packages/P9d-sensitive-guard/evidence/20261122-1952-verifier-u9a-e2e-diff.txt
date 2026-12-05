@@ -1,0 +1,6 @@
+# 명령: git diff --stat 5fc2b79 -- web/e2e web/public web/package.json web/package-lock.json
+# 시각: 2026-11-22T19:52:42+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: 5fc2b79 (dev2)
+# exit: 0
+# ---

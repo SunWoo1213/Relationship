@@ -1,0 +1,80 @@
+# 명령: python3 /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a2/run_probe.py
+# 시각: 2026-11-22T21:51:22+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: de005a1 (dev2)
+# exit: 0
+# ---
+## jsdom 탐침 — 무변이(가드 두 겹 그대로) (exit 1)
+   Tests  2 failed (2)
+   ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+   Error: PROBE chip: fireEvent.click 뒤 POST=0 · React onClick 직접(불렀다) 뒤 POST=0
+   74|     throw new Error(`PROBE chip: fireEvent.click 뒤 POST=${afterFire} ·…
+   Error: PROBE run: fireEvent.click 뒤 POST=0 · React onClick 직접(불렀다) 뒤 POST=0
+   89|     throw new Error(`PROBE run: fireEvent.click 뒤 POST=${afterFire} · …
+## jsdom 탐침 — V-b2 + V-c2 (pick·run 가드 제거, disabled 는 그대로) (exit 1)
+   Tests  2 failed (2)
+   ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+   Error: PROBE chip: fireEvent.click 뒤 POST=0 · React onClick 직접(불렀다) 뒤 POST=1
+   74|     throw new Error(`PROBE chip: fireEvent.click 뒤 POST=${afterFire} ·…
+   Error: PROBE run: fireEvent.click 뒤 POST=0 · React onClick 직접(불렀다) 뒤 POST=1
+   89|     throw new Error(`PROBE run: fireEvent.click 뒤 POST=${afterFire} · …
+## Chromium 탐침 (exit 0)
+   
+   Running 17 tests using 2 workers
+   
+   A 390x664 {"vh":664,"panel":{"top":238,"bottom":570,"h":332},"panelScroll":"330/352","panelScrollable":true,"button":{"top":539,"bottom":575,"h":36},"buttonInsidePanelBox":false,"buttonInsideViewport":true,"list":{"top":56,"bottom":238,"h":182},"textarea":{"top":595,"bottom":631,"h":36},"textareaInsideViewport":true,"docScrollable":false,"active":"H2"}
+   A 390x844 {"vh":844,"panel":{"top":396,"bottom":750,"h":354},"panelScroll":"352/352","panelScrollable":false,"button":{"top":697,"bottom":733,"h":36},"buttonInsidePanelBox":true,"buttonInsideViewport":true,"list":{"top":56,"bottom":396,"h":340},"textarea":{"top":775,"bottom":811,"h":36},"textareaInsideViewport":true,"docScrollable":false,"active":"H2"}
+     ✓   1 e2e/zz-probe.spec.ts:47:3 › A 크기 390x844: 안내 영역과 동의 버튼의 자리 (344ms)
+     ✓   2 e2e/zz-probe.spec.ts:47:3 › A 크기 390x664: 안내 영역과 동의 버튼의 자리 (344ms)
+   A 375x667 {"vh":667,"panel":{"top":240,"bottom":573,"h":334},"panelScroll":"332/372","panelScrollable":true,"button":{"top":561,"bottom":597,"h":36},"buttonInsidePanelBox":false,"buttonInsideViewport":true,"list":{"top":56,"bottom":240,"h":184},"textarea":{"top":598,"bottom":634,"h":36},"textareaInsideViewport":true,"docScrollable":false,"active":"H2"}
+   A 360x640 {"vh":640,"panel":{"top":226,"bottom":546,"h":320},"panelScroll":"318/372","panelScrollable":true,"button":{"top":547,"bottom":583,"h":36},"buttonInsidePanelBox":false,"buttonInsideViewport":true,"list":{"top":56,"bottom":226,"h":170},"textarea":{"top":571,"bottom":607,"h":36},"textareaInsideViewport":true,"docScrollable":false,"active":"H2"}
+     ✓   3 e2e/zz-probe.spec.ts:47:3 › A 크기 375x667: 안내 영역과 동의 버튼의 자리 (332ms)
+     ✓   4 e2e/zz-probe.spec.ts:47:3 › A 크기 360x640: 안내 영역과 동의 버튼의 자리 (330ms)
+   A 1280x800 {"vh":800,"panel":{"top":472,"bottom":706,"h":234},"panelScroll":"232/232","panelScrollable":false,"button":{"top":653,"bottom":689,"h":36},"buttonInsidePanelBox":true,"buttonInsideViewport":true,"list":{"top":24,"bottom":472,"h":448},"textarea":{"top":731,"bottom":767,"h":36},"textareaInsideViewport":true,"docScrollable":false,"active":"H2"}
+   A 320x568 {"vh":568,"panel":{"top":190,"bottom":474,"h":284},"panelScroll":"282/412","panelScrollable":true,"button":{"top":551,"bottom":587,"h":36},"buttonInsidePanelBox":false,"buttonInsideViewport":false,"list":{"top":56,"bottom":190,"h":134},"textarea":{"top":499,"bottom":535,"h":36},"textareaInsideViewport":true,"docScrollable":false,"active":"H2"}
+     ✓   5 e2e/zz-probe.spec.ts:47:3 › A 크기 1280x800: 안내 영역과 동의 버튼의 자리 (313ms)
+     ✓   6 e2e/zz-probe.spec.ts:47:3 › A 크기 320x568: 안내 영역과 동의 버튼의 자리 (316ms)
+   A 1280x500 {"vh":500,"panel":{"top":172,"bottom":406,"h":234},"panelScroll":"232/232","panelScrollable":false,"button":{"top":353,"bottom":389,"h":36},"buttonInsidePanelBox":true,"buttonInsideViewport":true,"list":{"top":24,"bottom":172,"h":148},"textarea":{"top":431,"bottom":467,"h":36},"textareaInsideViewport":true,"docScrollable":false,"active":"H2"}
+   A 844x390 {"vh":390,"panel":{"top":101,"bottom":296,"h":195},"panelScroll":"193/232","panelScrollable":true,"button":{"top":282,"bottom":318,"h":36},"buttonInsidePanelBox":false,"buttonInsideViewport":true,"list":{"top":56,"bottom":101,"h":45},"textarea":{"top":321,"bottom":357,"h":36},"textareaInsideViewport":true,"docScrollable":false,"active":"H2"}
+     ✓   7 e2e/zz-probe.spec.ts:47:3 › A 크기 1280x500: 안내 영역과 동의 버튼의 자리 (321ms)
+     ✓   8 e2e/zz-probe.spec.ts:47:3 › A 크기 844x390: 안내 영역과 동의 버튼의 자리 (323ms)
+   C 처음 그림 포커스 {"tag":"H2","focusVisible":true,"outline":"solid 2px"}
+   B tab stops ["H2#notice-panel-title[대화 전송 안내]","BUTTON[동의하고 계속하기]","BODY[채팅인물브리핑아직 기록된 ]","A[채팅]","A[인물]","A[브리핑]","BUTTON[AI 연결]","BUTTON[로그아웃]","BUTTON[동의하고 계속하기]","BODY[채팅인물브리핑아직 기록된 ]","A[채팅]"]
+   B 제목 포커스(프로그램 포커스) 표시 {"focusVisible":true,"outline":"solid 2px"}
+   B aria - region "대화 전송 안내":
+     - heading "대화 전송 안내" [level=2]
+     - paragraph: 이 서비스는 입력한 대화를 분석하고 기억하기 위해 그 문장을 OpenAI API로 전송합니다. 대화에 나오는 다른 사람에 관한 내용도 함께 전송·저장될 수 있습니다. 저장된 내용은 브리핑을 만들거나 질문에 답하거나 기억을 정리하는 과정에서 다시 OpenAI API로 전송될 수 있습니다. 동의를 거쳐 저장한 민감한 기록은 다시 전송하지 않습니다. 주민등록번호·여권번호·운전면허번호·계좌번호·카드번호·비밀번호로 보이는 부분은 전송 전에 가리고, 민감할 수 있는 내용은 보내기 전에 한 번 더 묻습니다. 다만 모든 경우를 찾아내지는 못합니다.
+     - paragraph: 동의하기 전에는 대화를 보낼 수 없어요.
+     - button "동의하고 계속하기"
+     ✓   9 e2e/zz-probe.spec.ts:87:1 › B Tab 순서 — 제목에서 시작해 Tab 10회 (135ms)
+   C 동의 뒤 activeElement(마우스) BODY[채팅인물브리핑아직 기록된 ] privacy POST 1
+     ✓  10 e2e/zz-probe.spec.ts:110:1 › C 동의 뒤 포커스 · 처음 그림 때 제목 포커스 표시 (170ms)
+   C2 Tab 1회 뒤 BUTTON[동의하고 계속하기]
+   C2 동의 뒤 activeElement(키보드) BODY[채팅인물브리핑아직 기록된 ] privacy POST 1
+   C2 그대로 타이핑했을 때 입력 칸 값 ""
+     ✓  11 e2e/zz-probe.spec.ts:132:1 › C2 키보드로 동의(Tab → Enter) 뒤 포커스 (128ms)
+   D 403 전 입력 칸 "둘째 문장을 치는 중"
+   E 403 뒤: 칩 비활성 true alert 수 0 포커스 H2#notice-panel-title[대화 전송 안내]
+   E 동의 뒤: 칩 활성 true
+   E POST /answers/3 수 2 unexpected []
+     ✓  13 e2e/zz-probe.spec.ts:167:1 › E 칩 답 403 → 동의 → 같은 칩 다시 (273ms)
+   F B 계정: 안내 영역 수 0 입력 칸 활성 true
+   F 새로 고침 뒤: 안내 영역 수 0 unexpected []
+     ✓  14 e2e/zz-probe.spec.ts:193:1 › F 로그아웃 → 다른 계정 로그인: 잠금이 남는가 (322ms)
+   G B 로그인 직후 안내 영역 수 0
+   D 403 뒤 입력 칸 "첫 문장" POST /chat 1
+     ✓  12 e2e/zz-probe.spec.ts:148:1 › D 전송 중 새로 친 글자 — 403 이 늦게 오면 (1.6s)
+   H 연타 3회 뒤 요청 수 1 alert "요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요." 안내 영역 1
+   H alert 가 버튼 위(좌표) true
+   H 다시 누른 직후 alert 수 0
+   H 최종 요청 수 2
+     ✓  16 e2e/zz-probe.spec.ts:254:1 › H 실제 브라우저에서 동의 버튼 연타(응답 지연) · 실패 뒤 다시 (1.9s)
+   G A 의 늦은 403 뒤 안내 영역 수 1 입력 칸 값 "" unexpected []
+     ✓  15 e2e/zz-probe.spec.ts:222:1 › G 앞 계정의 늦은 403 이 다음 계정을 잠그는가 (3.3s)
+   I 403 뒤 버튼 비활성 true 글자 지금 브리핑 alert 0 안내 영역 0 포커스 BODY[브리핑알림 받기📌 202]
+   I 채팅으로 이동 뒤 안내 영역 보임 · 포커스 H2#notice-panel-title[대화 전송 안내]
+   I 서랍 로그아웃 POST 1
+     ✓  17 e2e/zz-probe.spec.ts:284:1 › I 브리핑 403 → 채팅으로 이동하면 안내 영역 · 390px 서랍에서 로그아웃 (1.3s)
+   
+     17 passed (8.6s)
+## 걷은 뒤 사본과 저장소의 차이: 없음

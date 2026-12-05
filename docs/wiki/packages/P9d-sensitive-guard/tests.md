@@ -164,3 +164,59 @@ review-u4 의 R-2·R-3·R-4 를 닫는다. 위 U4 절의 "공백"(⑳)과 "R-2 �
 | 검사기 변이 | 저장소 밖 사본(구현자 19종 · verifier 14종) | 전부 잡힘 | `u1r2-mutations` · `verifier-u1r2-mutations` |
 | 전체 회귀 | `.venv/bin/python -m pytest -q` | **2835 passed · skip 0** (2807 + 28) | `verifier-u1r2-full-pytest` |
 | ruff · 검사기 `mypy --strict` | 단위 공통 | 통과 | `verifier-u1r3-ruff` · `verifier-u1r2-mypy` |
+
+## U9a — 가입 고지 · 재고지 안내 영역 (프론트)
+
+명령: Vitest `npm --prefix web run test`(파일 `web/src/__tests__/notice.test.tsx` 34건) · E2E `npm --prefix web run e2e`(파일 `web/e2e/notice.spec.ts` 9건). 증거: `u9a-vitest`(2159) · `u9a-e2e`(2200) · `verifier-u9a3-vitest` · `verifier-u9a3-e2e`.
+
+| 확인 항목 (시험 1건 = 1줄) | 종류 | 결과 | 비고 |
+|---|---|---|---|
+| 가입 화면에 D20 ④ 고지 문단과 체크 문구가 글자 그대로 있다 | Vitest | passed | 문구 변이 V-t |
+| 가입 체크 상자에 `aria-required="true"` 가 붙고 네이티브 `required` 는 없다 | Vitest | passed | R-3 |
+| 로그인 화면에는 고지 문단·체크가 없다 | Vitest | passed | |
+| 체크 없이는 가입 버튼 비활성, 체크하면 활성, 풀면 다시 비활성 | Vitest | passed | |
+| 체크 없이 폼 submit 이벤트가 와도 `POST /auth/signup` 0 | Vitest | passed | R-1 · 변이 V-e |
+| 가입 본문의 `privacy_notice_accepted` 는 JSON 불리언 true | Vitest | passed | |
+| 가입 ↔ 로그인 전환을 하면 체크가 풀린다 | Vitest | passed | |
+| 새 라우트(화면)가 생기지 않는다 | Vitest | passed | |
+| `GET /auth/me` 가 `notice_required:true` 면 안내 영역이 바로 뜨고 글자가 D20 ⑤ 와 같다 | Vitest | passed | |
+| 안내 영역은 대화 목록과 입력 칸 사이에 놓인다 | Vitest | passed | |
+| 안내 영역에는 모달·`inert` 가 없다 | Vitest | passed | 결정 27 |
+| 로그인 응답이 `notice_required:true` 면 로그인 직후 안내 영역이 뜬다 | Vitest | passed | 변이 V-keep |
+| `notice_required` 필드가 없으면 안내 영역이 없고 입력 칸이 잠기지 않는다 | Vitest | passed | 변이 V-cond |
+| `notice_required` 가 false 면 안내 영역이 없고 입력 칸이 잠기지 않는다 | Vitest | passed | |
+| 다른 화면(인물·브리핑)에는 안내 영역이 그려지지 않는다 | Vitest | passed | |
+| 안내 영역이 처음 그려질 때 포커스가 제목에 있고 동의 버튼에는 없다 | Vitest | passed | 변이 V-focus |
+| 처음부터 안내 영역이 떠 있을 때 Enter·Space 를 눌러도 동의 POST 0 | Vitest | passed | |
+| 잠기면 입력 칸·보내기 버튼 `disabled`, 입력 칸 `aria-describedby` 가 잠금 안내 문장 | Vitest | passed | |
+| 잠기면 미답 질문의 칩 전부 `disabled` | Vitest | passed | |
+| 처리 함수 가드: 잠긴 채 Enter 처리기가 직접 불려도 `POST /chat` 0 | Vitest | passed | 변이 V-a2 |
+| 잠금이 없으면 같은 Enter 처리기가 `POST /chat` 1 | Vitest | passed | |
+| 브리핑 화면: 잠기면 "지금 브리핑" `disabled`, 잠긴 이유 안내는 없다 | Vitest | passed | 결정 29 |
+| 잠금이 없으면 "지금 브리핑" 은 활성 | Vitest | passed | |
+| 이동 링크·"AI 연결"·로그아웃에 `disabled`·`inert` 가 없고 인물 카드 화면이 열린다 | Vitest | passed | |
+| 동의 → `POST /auth/privacy-notice` 1회(본문 없음) 뒤 안내 영역이 걷히고 입력 글자 유지·자동 재전송 0 | Vitest | passed | |
+| 동의에 성공하면 포커스가 채팅 입력 칸으로 가고 자동 전송은 0 (R2-2) | Vitest | passed | 변이 W-focus |
+| 요청이 끝나기 전에 동의 버튼을 다시 눌러도 요청은 1회 | Vitest | passed | 변이 V-dup |
+| 동의가 풀리면 답하지 않은 칩이 다시 활성 | Vitest | passed | |
+| 동의 실패: 안내 영역 유지, 버튼 위 `role=alert` 에 기존 실패 문구, 다시 누르면 그 줄이 지워짐 | Vitest | passed | 결정 28 · 변이 V-d |
+| `POST /chat` 403 → 안내 영역·일반 실패 문구 0·문장 복원·재전송 0·포커스 제목·이어진 Enter 로 동의 0 | Vitest | passed | R-2 · 변이 V-f1 |
+| 응답을 기다리는 사이 새로 친 글자가 있으면 403 뒤에도 그대로 둔다 (R2-3) | Vitest | passed | 변이 W-draft |
+| `POST /answers/{id}` 403 → 안내 영역·일반 실패 문구 0·칩은 잠금 상태로 남는다 | Vitest | passed | 변이 V-f2 |
+| `POST /briefings/run` 403 → 일반 실패 문구 0, 안내 영역 0, 버튼 비활성 | Vitest | passed | 변이 V-f3 |
+| 403 이어도 코드가 `notice_required` 가 아니면 잠기지 않고 일반 실패 문구가 뜬다 | Vitest | passed | 변이 V-sig |
+| (가) 잠금 상태: 입력·Enter·보내기·칩을 강제로 눌러도 `POST /chat`·`/answers` 0 | E2E | passed | M-1 · 변이 V-a·V-bx |
+| (나) 전송 403 → 안내 영역, 문장 복원, 포커스 제목, 실제 Enter 를 더 눌러도 동의 POST 0·`POST /chat` 1 그대로 | E2E | passed | 변이 V-focus |
+| (나-2) 처음부터 잠긴 채팅에서 Enter·Space 를 눌러도 동의 POST 0 | E2E | passed | |
+| (다) 브리핑 화면: "지금 브리핑" 비활성, 강제로 눌러도 `POST /briefings/run` 0, 안내 없음 | E2E | passed | 변이 V-cx |
+| (라) 잠금 중에도 인물 카드가 열리고 "AI 연결" 로 이동되며 로그아웃이 된다 | E2E | passed | |
+| (바) 좁은 화면 390x664: 동의 버튼이 스크롤 없이 전부 보이고 그대로 눌러 동의 POST 1 | E2E | passed | M2-1 · 변이 W-scroll |
+| (바) 좁은 화면 360x640: 같은 확인 | E2E | passed | 같음 |
+| (바) 좁은 화면 320x568: 같은 확인 | E2E | passed | 같음 |
+| (마) 동의 → 동의 POST 1 → 안내 영역이 걷히고 → 문장을 보내면 `POST /chat` 1 | E2E | passed | 변이 V-early |
+| 기존 가입 시험 8건에 고지 체크 클릭 추가, 본문 단언 1곳 4키로 | `auth.test.tsx` | passed | 계획이 허용한 변경 |
+| 전체 Vitest / 전체 E2E | 위 명령 | **280 passed / 14 passed** (기준 246 / 5) | `verifier-u9a3-*` |
+| 타입 검사 · 린트 · 빌드 | 단위 공통 | exit 0 | `verifier-u9a3-typecheck`·`-lint`·`-build` |
+| 변이 | 저장소 밖 사본 — verifier 2회차 33종 중 31 · 3회차 9종 중 6 잡힘 | 아래 한계 참고 | `verifier-u9a2-mutations*` · `verifier-u9a3-mutations` |
+
+한계(review-u9a): ① 칩·"지금 브리핑"의 처리 함수 가드(`pick()`·`run()` 맨 앞)는 시험으로 관측할 수 없다 — 변이 V-b2·V-c2 통과. `disabled` 와 서버 403 두 겹이 남는다. ② 좁은 화면 판정은 세로 세 크기뿐이다. 가로 방향(높이 약 390 이하)에서는 동의 버튼은 보이지만 고지 문단이 0~2줄로 접힌다(R3-1, 뒤 FIX 후보). ③ 403 으로 문장이 입력 칸에 돌아온 뒤 키보드로 동의하면서 Enter 를 길게 누르거나 연달아 누르면 그 문장이 전송된다(R3-2). ④ 응답을 기다리는 사이 새 글자를 쳤으면 먼저 보낸 문장은 복원하지 않는다. ⑤ 실제 브라우저 확인은 Playwright 번들 Chromium 뿐이다(Safari·Firefox·실기기 미확인). ⑥ Vitest 가 약 51회 중 2회 흔들렸다(원인 미확정, N3-5) — 되풀이되면 FIX 로 찾는다. ⑦ 시험이 보지 않는 것: 영역 높이 상한, 문단 `tabIndex`, 잠금 해제 밖 경로의 포커스.

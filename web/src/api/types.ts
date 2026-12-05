@@ -18,13 +18,19 @@ export interface SignupIn {
   username: string
   password: string
   nickname: string
+  /** CR-009: 전송 고지 동의. 항상 JSON 불리언 `true` 로 보낸다(없거나 false 면 서버가 422 notice_required). */
+  privacy_notice_accepted: boolean
 }
 
-/** `POST /auth/signup`·`POST /auth/login`·`GET /auth/me` 의 성공 본문. `nickname` 은 서버가 저장한 정규화 값. */
+/**
+ * `POST /auth/signup`·`POST /auth/login`·`GET /auth/me` 의 성공 본문. `nickname` 은 서버가 저장한 정규화 값.
+ * `notice_required` 는 선택 필드(CR-009 · P3-R7) — `true` 일 때만 전송 잠금·안내 영역을 둔다.
+ */
 export interface MeOut {
   id: string
   username: string
   nickname: string
+  notice_required?: boolean
 }
 
 /** `GET /auth/availability` 한 칸의 판정. */

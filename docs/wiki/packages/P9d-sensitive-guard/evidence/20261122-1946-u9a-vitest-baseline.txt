@@ -1,0 +1,19 @@
+# 명령: npm --prefix web exec -- vitest run --root web
+# 시각: 2026-11-22T19:46:03+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: 5fc2b79 (dev2)
+# exit: 0
+# ---
+
+ RUN  v5.0.4 /Users/sunwoo/Desktop/Portfolio/Relationship/web
+
+
+ Test Files  12 passed (12)
+      Tests  246 passed (246)
+   Start at  19:46:04
+   Duration  4.91s (tests 54%, environment 27%, import 10%, setup 5%, transform 3%)
+
+Environment  jsdom was created 12 times · 4.78s total, 27% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+

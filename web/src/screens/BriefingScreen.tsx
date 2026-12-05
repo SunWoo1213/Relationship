@@ -4,8 +4,9 @@
 // 이 파일이 만드는 문장은 아래 NOTICE 의 오류·빈 상태 안내와 버튼 글자·구획 제목뿐이다.
 // "알림 받기"(U8, 결정 H) 는 PushSubscribe — 구독 절차는 `@/push` 에 있다.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError, getBriefings, postBriefingRun } from '@/api/client'
+import { ApiError, getBriefings, isNoticeRequiredError, postBriefingRun } from '@/api/client'
 import type { BriefingRecordOut } from '@/api/types'
+import { useNoticeRequired } from '@/auth'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { formatDateTime } from '@/lib/format'
@@ -91,11 +92,14 @@ function BriefingItem({
   record,
   highlighted,
   runState,
+  noticeLocked,
   onRun,
 }: {
   record: BriefingRecordOut
   highlighted: boolean
   runState: RunState | undefined
+  /** 전송 고지 미동의(CR-009) — 버튼을 비활성으로만 둔다. 잠긴 이유는 이 화면에서 알리지 않는다(D20 결정 29). */
+  noticeLocked: boolean
   onRun: (scheduleId: number) => void
 }) {
   const { schedule, person } = record
@@ -133,7 +137,7 @@ function BriefingItem({
             type="button"
             variant="outline"
             size="sm"
-            disabled={runState === 'running'}
+            disabled={noticeLocked || runState === 'running'}
             onClick={() => onRun(schedule.id)}
           >
             {runState === 'running' ? BRIEFING_NOTICE.running : BRIEFING_NOTICE.runNow}
@@ -156,6 +160,7 @@ function BriefingItem({
 
 export default function BriefingScreen() {
   const scheduleId = useScheduleIdParam()
+  const noticeLocked = useNoticeRequired() // "지금 브리핑" 잠금(D20 결정 27) — 이유는 이 화면에서 알리지 않는다(결정 29)
   const [list, setList] = useState<BriefingRecordOut[] | null>(null)
   const [extra, setExtra] = useState<BriefingRecordOut | null>(null) // 7일 창 밖 일정의 단건
   const [lookup, setLookup] = useState<Lookup>('none')
@@ -206,10 +211,19 @@ export default function BriefingScreen() {
 
   const run = useCallback(
     async (id: number) => {
+      if (noticeLocked) return
       setRunStates((s) => ({ ...s, [id]: 'running' }))
       try {
         await postBriefingRun(id)
       } catch (error) {
+        if (isNoticeRequiredError(error)) {
+          // 미동의 403 — 일반 실패(runFailed)가 아니라 잠금 신호다. 그 일정의 실행 상태만 지운다.
+          setRunStates((s) => {
+            const { [id]: _locked, ...rest } = s
+            return rest
+          })
+          return
+        }
         // 404 = 잠금 중(결정 K) — 안내만, 자동 재시도 없음. 그 밖은 한 줄 실패.
         const state: RunState = error instanceof ApiError && error.status === 404 ? 'locked' : 'failed'
         setRunStates((s) => ({ ...s, [id]: state }))
@@ -221,7 +235,7 @@ export default function BriefingScreen() {
         return rest
       })
     },
-    [],
+    [noticeLocked],
   )
 
   // 쿼리의 일정이 목록에 있으면 그것을 맨 위로(나머지는 서버 순서 그대로), 없으면 단건을 맨 위에 붙인다.
@@ -270,6 +284,7 @@ export default function BriefingScreen() {
               record={record}
               highlighted={highlighted}
               runState={runStates[record.schedule.id]}
+              noticeLocked={noticeLocked}
               onRun={run}
             />
           ))}

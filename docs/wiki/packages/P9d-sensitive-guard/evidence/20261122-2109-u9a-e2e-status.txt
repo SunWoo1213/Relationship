@@ -1,0 +1,7 @@
+# 명령: git status --short -- web/e2e
+# 시각: 2026-11-22T21:09:04+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: de005a1 (dev2)
+# exit: 0
+# ---
+?? web/e2e/notice.spec.ts

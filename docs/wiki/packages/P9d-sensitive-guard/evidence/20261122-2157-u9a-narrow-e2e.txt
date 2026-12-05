@@ -1,0 +1,24 @@
+# 명령: npm --prefix web run e2e -- notice.spec.ts -g 좁은 화면
+# 시각: 2026-11-22T21:57:39+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: de005a1 (dev2)
+# exit: 0
+# ---
+
+> web@0.0.0 e2e
+> playwright test notice.spec.ts -g 좁은 화면
+
+
+Running 3 tests using 3 workers
+
+(node:15052) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:15051) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:15050) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 e2e/notice.spec.ts:217:3 › (바) 좁은 화면 390x664: 동의 버튼이 스크롤 없이 전부 보이고 그대로 눌러 POST /auth/privacy-notice 1 (245ms)
+  ✓  2 e2e/notice.spec.ts:217:3 › (바) 좁은 화면 320x568: 동의 버튼이 스크롤 없이 전부 보이고 그대로 눌러 POST /auth/privacy-notice 1 (249ms)
+  ✓  3 e2e/notice.spec.ts:217:3 › (바) 좁은 화면 360x640: 동의 버튼이 스크롤 없이 전부 보이고 그대로 눌러 POST /auth/privacy-notice 1 (306ms)
+
+  3 passed (3.6s)

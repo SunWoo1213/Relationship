@@ -728,3 +728,5 @@
 - 2026-11-22 20:31 | COMMIT | 1b19781 eval(P9d-sensitive-guard): 민감 가드 시험 세트를 만들고 test 를 동결한다 (U1)
 - 2026-11-22 20:31 | PUSH-dev2 | origin dev2 1b19781 (실험 푸시)
 - 2026-11-22 20:32 | NOTE | 컨텍스트 압축(auto). 재개 시 HANDOFF.md 확인 |
+- 2026-11-22 21:02 | COMMIT | de005a1 docs(P9d-sensitive-guard): 재고지를 화면 전체 모달에서 전송 자리만 잠그는 방식으로 바꾼다
+- 2026-11-22 21:02 | PUSH-dev2 | origin dev2 de005a1 (실험 푸시)

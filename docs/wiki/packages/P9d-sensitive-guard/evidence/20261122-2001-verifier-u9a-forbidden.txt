@@ -1,0 +1,7 @@
+# 명령: .venv/bin/python /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/forbidden.py
+# 시각: 2026-11-22T20:01:27+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: 2a9b65d (dev2)
+# exit: 0
+# ---
+금지 표현 수: 14 · 문구 리터럴 수: 5 · 걸린 것: 없음

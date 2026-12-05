@@ -1,0 +1,8 @@
+# 명령: git diff --stat 5fc2b79 -- web/src/__tests__
+# 시각: 2026-11-22T21:09:04+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: de005a1 (dev2)
+# exit: 0
+# ---
+ web/src/__tests__/auth.test.tsx | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)

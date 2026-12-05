@@ -5,8 +5,17 @@
 // 미답변 칩은 `GET /questions/pending` 이 원천이고, 기록의 질문 줄(question_id)에 같은 번호의 칩을 붙인다.
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { SendIcon } from 'lucide-react'
-import { getChatHistory, getPendingQuestions, postAnswer, postChat, ApiError } from '@/api/client'
+import {
+  getChatHistory,
+  getPendingQuestions,
+  isNoticeRequiredError,
+  postAnswer,
+  postChat,
+  ApiError,
+} from '@/api/client'
 import type { ChatHistoryItemOut, ChatPendingQuestionOut, StoredOut } from '@/api/types'
+import { useNoticeRequired } from '@/auth'
+import NoticePanel, { NOTICE_LOCK_ID } from '@/components/NoticePanel'
 import { notifyPersonsChanged } from '@/components/PersonsProvider'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -87,12 +96,15 @@ function TypingDots() {
 
 function QuestionChips({
   question,
+  noticeLocked,
   onPick,
 }: {
   question: QuestionState
+  /** 전송 고지 미동의(CR-009) — 칩 답변도 서버가 막는 자리라 같이 잠근다. 동의하면 답하지 않은 칩은 다시 활성이 된다. */
+  noticeLocked: boolean
   onPick: (questionId: number, option: string) => void
 }) {
-  const locked = question.closed || question.selected !== null
+  const locked = question.closed || question.selected !== null || noticeLocked
   return (
     <div className="mt-2" data-testid={`chips-${question.id}`}>
       <div className="flex flex-wrap gap-2">
@@ -128,9 +140,16 @@ export default function ChatScreen() {
   const [sending, setSending] = useState(false)
   const [waiting, setWaiting] = useState(0)
   const [notice, setNotice] = useState<string | null>(null)
+  const noticeLocked = useNoticeRequired() // 채팅 입력·칩 답변 두 자리의 잠금(D20 결정 27)
   const nextKey = useRef(1)
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  // 동의로 잠금이 풀리면(true → false) 포커스를 입력 칸으로 옮긴다(R2-2). 포커스만 옮기며 자동 전송은 없다.
+  const wasLocked = useRef(noticeLocked)
+  useEffect(() => {
+    if (wasLocked.current && !noticeLocked) inputRef.current?.focus()
+    wasLocked.current = noticeLocked
+  }, [noticeLocked])
 
   const newKey = () => nextKey.current++
 
@@ -187,11 +206,12 @@ export default function ChatScreen() {
 
   async function send() {
     const text = draft.trim()
-    if (!text || sending) return
+    if (noticeLocked || !text || sending) return
     setDraft('')
     requestAnimationFrame(resizeInput)
     setNotice(null)
-    setMessages((prev) => [...prev, { key: newKey(), role: 'user', text }])
+    const userKey = newKey()
+    setMessages((prev) => [...prev, { key: userKey, role: 'user', text }])
     setSending(true)
     setWaiting((n) => n + 1)
     try {
@@ -207,8 +227,17 @@ export default function ChatScreen() {
           link: hasStored(out.stored),
         },
       ])
-    } catch {
-      setNotice(NOTICE.failed)
+    } catch (error) {
+      if (isNoticeRequiredError(error)) {
+        // 미동의 403 은 일반 실패가 아니라 잠금 신호다 — 서버에 저장되지 않았으므로 화면의 사용자 줄을 걷고 문장을 입력 칸에 돌려준다.
+        // 안내 영역은 전역 신호로 이미 떠 있다. 자동 재전송은 없다.
+        setMessages((prev) => prev.filter((m) => m.key !== userKey))
+        // 응답을 기다리는 사이 사용자가 새로 친 글자가 있으면 그대로 둔다(R2-3) — 입력 칸이 비어 있을 때만 보낸 문장을 돌려준다.
+        setDraft((current) => (current === '' ? text : current))
+        requestAnimationFrame(resizeInput)
+      } else {
+        setNotice(NOTICE.failed)
+      }
     } finally {
       setSending(false)
       setWaiting((n) => n - 1)
@@ -216,6 +245,7 @@ export default function ChatScreen() {
   }
 
   async function pick(questionId: number, option: string) {
+    if (noticeLocked) return
     setNotice(null)
     patchQuestion(questionId, { selected: option, notice: null })
     setWaiting((n) => n + 1)
@@ -236,6 +266,9 @@ export default function ChatScreen() {
       if (error instanceof ApiError && error.status === 409) {
         // already_answered · expired — 그 질문의 칩을 비활성으로 두고 재시도하지 않는다 (결정 E).
         patchQuestion(questionId, { selected: null, closed: true, notice: NOTICE.questionClosed })
+      } else if (isNoticeRequiredError(error)) {
+        // 미동의 403 — 선택만 풀고 일반 실패 안내는 띄우지 않는다. 칩은 잠금 상태로 남았다가 동의 뒤 다시 누른다.
+        patchQuestion(questionId, { selected: null })
       } else {
         patchQuestion(questionId, { selected: null })
         setNotice(NOTICE.failed)
@@ -281,12 +314,14 @@ export default function ChatScreen() {
                   {NOTICE.personsLink}
                 </a>
               )}
-              {m.question && <QuestionChips question={m.question} onPick={(id, o) => void pick(id, o)} />}
+              {m.question && <QuestionChips question={m.question} noticeLocked={noticeLocked} onPick={(id, o) => void pick(id, o)} />}
             </div>
           ),
         )}
         {waiting > 0 && <TypingDots />}
       </div>
+
+      {noticeLocked && <NoticePanel />}
 
       <div className="shrink-0 pt-2">
         {notice && (
@@ -300,6 +335,8 @@ export default function ChatScreen() {
             value={draft}
             rows={1}
             aria-label="메시지 입력"
+            disabled={noticeLocked}
+            aria-describedby={noticeLocked ? NOTICE_LOCK_ID : undefined}
             onChange={(e) => {
               setDraft(e.target.value)
               resizeInput()
@@ -314,7 +351,7 @@ export default function ChatScreen() {
             type="button"
             size="icon"
             aria-label="보내기"
-            disabled={sending || draft.trim() === ''}
+            disabled={noticeLocked || sending || draft.trim() === ''}
             onClick={() => void send()}
           >
             <SendIcon />

@@ -1,0 +1,36 @@
+# 명령: npm --prefix /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/web exec -- playwright test e2e/zz-probe.spec.ts --workers=1 --config /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/web/playwright.config.ts
+# 시각: 2026-11-22T19:58:48+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: 2a9b65d (dev2)
+# exit: 0
+# ---
+
+Running 6 tests using 1 worker
+
+(node:44354) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[B1] 처음 포커스: BODY
+[B1] Tab 정지 지점: ["BUTTON:동의하고 계속하기","BODY:\n    채팅인물브리핑"]
+[B1] 칩 DOM 수: 1 · 접근성 트리의 로그아웃 버튼 수: 1
+[B1] POST /chat: 0 · POST /answers/3: 0 · POST /auth/logout: 0 · Enter 뒤 privacy-notice: 0
+[B1] 표 밖 요청: []
+[B1] #/briefings 로 옮긴 뒤 모달: 1 · 표 밖 요청: ["GET /api/briefings"]
+  ✓  1 ../../../../../private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/web/e2e/zz-probe.spec.ts:9:1 › B1 /auth/me notice_required:true — 모달 뒤 화면에 클릭·키보드로 닿을 수 있는가 (573ms)
+[B2] 모달 직후 포커스: BODY · 첫 전송 수: 1 · 키보드 재시도 뒤 POST /chat: 1 · privacy-notice: 0
+[B2] 동의 뒤 POST /chat: 1 · 입력 칸 값: ""
+[B2] 동의 뒤 화면 글자: "채팅\n첫 문장\n\n요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요."
+  ✓  2 ../../../../../private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/web/e2e/zz-probe.spec.ts:51:1 › B2 대화 중 403 — 입력 칸에 포커스가 있던 채로 모달이 뜨면 키보드로 또 보낼 수 있는가 (827ms)
+[B3] 폼 안 입력 칸: ["username","nickname","password","password_confirm"] · 제출 버튼: {"disabled":true,"formId":"auth-form"} · form.elements 수: 7
+[B3] 체크 없이 Enter 뒤 가입 호출: 0 · requestSubmit() 뒤 가입 호출: 1 · 본문: {"username":"minji_01","nickname":"민지","password":"password-1","privacy_notice_accepted":true}
+  ✓  3 ../../../../../private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/web/e2e/zz-probe.spec.ts:79:1 › B3 가입 — 체크 없이 Enter 로 가입이 나가는가 (799ms)
+[B4] 체크 상자 속성: {"required":false,"ariaRequired":null,"formId":null,"describedby":null,"labels":1} · Space 로 체크: true · 체크 뒤 Enter 가입 호출: 1
+  ✓  4 ../../../../../private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/web/e2e/zz-probe.spec.ts:113:1 › B4 가입 — 체크 뒤 입력 칸 Enter 로 가입이 나가는가 / 체크 상자 required·라벨 (481ms)
+[B5] 모달 상자: {"x":16,"y":116,"width":358,"height":368} · 실패 뒤 privacy-notice 호출: 1 · 모달 수: 1 · alert 수: 0 · 버튼 활성: true
+[B5] 실패 뒤 모달 글자 수: 346 · 화면에 "못했" 포함: false
+  ✓  5 ../../../../../private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/web/e2e/zz-probe.spec.ts:140:1 › B5 모바일 390px — 모달이 화면을 넘치면 버튼에 닿는가 (487ms)
+[B6] 동의 뒤 칩 수: 1 · 활성: true
+[B6] 동의 뒤 화면 글자: "채팅\n\n질문\n\n가\n나\n\n요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요."
+[B6] POST /answers/3 호출 수: 2 · 표 밖 요청: []
+  ✓  6 ../../../../../private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/web/e2e/zz-probe.spec.ts:162:1 › B6 칩 403 → 동의 → 떠 있던 칩에 그대로 답할 수 있는가 (567ms)
+
+  6 passed (7.1s)

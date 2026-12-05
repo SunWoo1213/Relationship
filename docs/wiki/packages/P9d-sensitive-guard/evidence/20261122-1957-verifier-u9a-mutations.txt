@@ -1,0 +1,69 @@
+# 명령: python3 /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/vu9a/run_muts.py
+# 시각: 2026-11-22T19:57:10+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: 2a9b65d (dev2)
+# exit: 0
+# ---
+사본과 저장소가 다른 파일(시작): 없음
+### 대조군(무변이) exit=0 ['Test Files  13 passed (13)', 'Tests  263 passed (263)']
+### V1 모달 뒤 화면 inert 제거(전송 잠금 빼기 — 계획의 변이 후보)
+  잡힘 exit=1 ['Test Files  1 failed | 12 passed (13)', 'Tests  1 failed | 262 passed (263)']
+    FAIL  src/__tests__/notice.test.tsx > 재고지 모달 — notice_required 가 true 일 때만 > 모달이 떠 있는 동안 뒤 화면 전체가 inert 이고, 대화(POST /chat)는 한 번도 나가지 않는다
+    × 모달이 떠 있는 동안 뒤 화면 전체가 inert 이고, 대화(POST /chat)는 한 번도 나가지 않는다 13ms
+### V2 inert 를 모달까지 감싸는 바깥에 건다(동의 버튼도 잠김)
+  잡힘 exit=1 ['Test Files  1 failed | 12 passed (13)', 'Tests  1 failed | 262 passed (263)']
+    FAIL  src/__tests__/notice.test.tsx > 재고지 모달 — notice_required 가 true 일 때만 > 모달이 떠 있는 동안 뒤 화면 전체가 inert 이고, 대화(POST /chat)는 한 번도 나가지 않는다
+    × 모달이 떠 있는 동안 뒤 화면 전체가 inert 이고, 대화(POST /chat)는 한 번도 나가지 않는다 21ms
+### V3 Esc 를 누르면 요청 없이 모달이 닫힌다
+  잡힘 exit=1 ['Test Files  1 failed | 12 passed (13)', 'Tests  1 failed | 262 passed (263)']
+    FAIL  src/__tests__/notice.test.tsx > 재고지 모달 — notice_required 가 true 일 때만 > 모달이 떠 있는 동안 뒤 화면 전체가 inert 이고, 대화(POST /chat)는 한 번도 나가지 않는다
+    × 모달이 떠 있는 동안 뒤 화면 전체가 inert 이고, 대화(POST /chat)는 한 번도 나가지 않는다 17ms
+### V4 동의 요청이 실패해도 모달을 닫는다
+  잡힘 exit=1 ['Test Files  1 failed | 12 passed (13)', 'Tests  1 failed | 262 passed (263)']
+    FAIL  src/__tests__/notice.test.tsx > 재고지 모달 — notice_required 가 true 일 때만 > 동의 요청이 실패하면 모달은 그대로 남고 버튼을 다시 누를 수 있다
+    × 동의 요청이 실패하면 모달은 그대로 남고 버튼을 다시 누를 수 있다 69ms
+### V5 동의 버튼이 요청을 기다리지 않고 먼저 닫는다(낙관적 닫기)
+  잡힘 exit=1 ['Test Files  1 failed | 12 passed (13)', 'Tests  1 failed | 262 passed (263)']
+    FAIL  src/__tests__/notice.test.tsx > 재고지 모달 — notice_required 가 true 일 때만 > 동의 요청이 실패하면 모달은 그대로 남고 버튼을 다시 누를 수 있다
+    × 동의 요청이 실패하면 모달은 그대로 남고 버튼을 다시 누를 수 있다 66ms
+### V6 notice_required 판정을 느슨하게(=== true → != null: false 도 모달)
+  잡힘 exit=1 ['Test Files  1 failed | 12 passed (13)', 'Tests  1 failed | 262 passed (263)']
+    FAIL  src/__tests__/notice.test.tsx > 재고지 모달 — notice_required 가 true 일 때만 > notice_required 가 false 다 면 모달이 없다
+    × notice_required 가 false 다 면 모달이 없다 28ms
+### V7 로그인·가입 응답의 notice_required 를 버린다(signedIn 만)
+  잡힘 exit=1 ['Test Files  1 failed | 12 passed (13)', 'Tests  1 failed | 262 passed (263)']
+    FAIL  src/__tests__/notice.test.tsx > 재고지 모달 — notice_required 가 true 일 때만 > 로그인 응답이 notice_required:true 면 가입·로그인 직후 바로 모달
+    × 로그인 응답이 notice_required:true 면 가입·로그인 직후 바로 모달 1183ms
+### V8 403 신호의 상태 코드 검사 제거(코드 문자열만 본다)
+  통과(시험이 못 잡음) exit=0 ['Test Files  13 passed (13)', 'Tests  263 passed (263)']
+### V9 403 신호의 코드 검사 제거(모든 403 이 모달)
+  잡힘 exit=1 ['Test Files  1 failed | 12 passed (13)', 'Tests  1 failed | 262 passed (263)']
+    FAIL  src/__tests__/notice.test.tsx > 403 notice_required — 같은 모달 > 403 이어도 코드가 notice_required 가 아니면 모달이 없다
+    × 403 이어도 코드가 notice_required 가 아니면 모달이 없다 58ms
+### V10 가입 본문 true → 숫자 1
+  잡힘 exit=1 ['Test Files  2 failed | 11 passed (13)', 'Tests  2 failed | 261 passed (263)']
+    FAIL  src/__tests__/auth.test.tsx > 가입 (POST /auth/signup) > 201 이면 가입 즉시 로그인된 앱 틀이 열린다 — 본문은 {username, nickname, password}(확인 칸은 보내지 않는다)
+    FAIL  src/__tests__/notice.test.tsx > 가입 화면 — 고지 문단·필수 체크 > 가입 본문의 privacy_notice_accepted 는 JSON 불리언 true 다(문자열·숫자 아님)
+    × 201 이면 가입 즉시 로그인된 앱 틀이 열린다 — 본문은 {username, nickname, password}(확인 칸은 보내지 않는다) 173ms
+    × 가입 본문의 privacy_notice_accepted 는 JSON 불리언 true 다(문자열·숫자 아님) 288ms
+### V11 가입 본문에서 동의 키를 뺀다
+  잡힘 exit=1 ['Test Files  2 failed | 11 passed (13)', 'Tests  2 failed | 261 passed (263)']
+    FAIL  src/__tests__/auth.test.tsx > 가입 (POST /auth/signup) > 201 이면 가입 즉시 로그인된 앱 틀이 열린다 — 본문은 {username, nickname, password}(확인 칸은 보내지 않는다)
+    FAIL  src/__tests__/notice.test.tsx > 가입 화면 — 고지 문단·필수 체크 > 가입 본문의 privacy_notice_accepted 는 JSON 불리언 true 다(문자열·숫자 아님)
+    × 201 이면 가입 즉시 로그인된 앱 틀이 열린다 — 본문은 {username, nickname, password}(확인 칸은 보내지 않는다) 170ms
+    × 가입 본문의 privacy_notice_accepted 는 JSON 불리언 true 다(문자열·숫자 아님) 289ms
+### V12 로그인 화면에도 고지 문단·체크가 보인다
+  잡힘 exit=1 ['Test Files  1 failed | 12 passed (13)', 'Tests  1 failed | 262 passed (263)']
+    FAIL  src/__tests__/notice.test.tsx > 가입 화면 — 고지 문단·필수 체크 > 로그인 화면에는 고지 문단·체크가 없다
+    × 로그인 화면에는 고지 문단·체크가 없다 12ms
+### V13 동의 버튼의 중복 클릭 막기 제거(busy 무시)
+  통과(시험이 못 잡음) exit=0 ['Test Files  13 passed (13)', 'Tests  263 passed (263)']
+### V14 제출 처리에 체크 재확인이 없는 것을 드러내는 대조: 버튼 비활성 조건만 pending 으로(= 구현자 M3 와 같은 자리)
+  잡힘 exit=1 ['Test Files  1 failed | 12 passed (13)', 'Tests  2 failed | 261 passed (263)']
+    FAIL  src/__tests__/notice.test.tsx > 가입 화면 — 고지 문단·필수 체크 > 가입 ↔ 로그인 전환을 하면 체크가 풀린다
+    FAIL  src/__tests__/notice.test.tsx > 가입 화면 — 고지 문단·필수 체크 > 체크 없이는 가입 버튼이 비활성이고, 체크하면 활성, 체크를 풀면 다시 비활성
+    × 가입 ↔ 로그인 전환을 하면 체크가 풀린다 132ms
+    × 체크 없이는 가입 버튼이 비활성이고, 체크하면 활성, 체크를 풀면 다시 비활성 253ms
+합계: 잡힘 12 · 통과 2 · 전체 14
+### 복원 뒤 대조군 exit=0 ['Test Files  13 passed (13)', 'Tests  263 passed (263)']
+사본과 저장소가 다른 파일(끝): 없음

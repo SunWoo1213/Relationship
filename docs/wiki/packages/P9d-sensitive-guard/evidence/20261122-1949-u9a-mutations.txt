@@ -1,0 +1,53 @@
+# 명령: python3 /private/tmp/claude-501/-Users-sunwoo-Desktop-Portfolio-Relationship/f9fe5a3e-2130-409a-9746-f68fdd75e6f6/scratchpad/mutate.py
+# 시각: 2026-11-22T19:49:23+09:00
+# cwd: /Users/sunwoo/Desktop/Portfolio/Relationship
+# HEAD: 5fc2b79 (dev2)
+# exit: 0
+# ---
+### M1 모달 뒤 화면 inert 제거
+  exit=1 ['Tests  1 failed | 262 passed (263)', '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯']
+   × 모달이 떠 있는 동안 뒤 화면 전체가 inert 이고, 대화(POST /chat)는 한 번도 나가지 않는다 17ms
+### M2 notice_required 가 false 아님이면 모달(필드 없음도 모달)
+  exit=1 ['Tests  2 failed | 261 passed (263)', '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯']
+   × 403 이어도 코드가 notice_required 가 아니면 모달이 없다 42ms
+   × notice_required 가 필드가 없다 면 모달이 없다 19ms
+### M3 가입 버튼에서 체크 조건 제거
+  exit=1 ['Tests  2 failed | 261 passed (263)', '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯']
+   × 가입 ↔ 로그인 전환을 하면 체크가 풀린다 111ms
+   × 체크 없이는 가입 버튼이 비활성이고, 체크하면 활성, 체크를 풀면 다시 비활성 264ms
+### M4 가입 본문 true -> "true" 문자열
+  exit=1 ['Tests  2 failed | 261 passed (263)', '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯']
+   × 201 이면 가입 즉시 로그인된 앱 틀이 열린다 — 본문은 {username, nickname, password}(확인 칸은 보내지 않는다) 176ms
+   × 가입 본문의 privacy_notice_accepted 는 JSON 불리언 true 다(문자열·숫자 아님) 297ms
+### M5 403 코드 검사 제거(모든 403 이 모달)
+  exit=1 ['Tests  1 failed | 262 passed (263)', '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯']
+   × 403 이어도 코드가 notice_required 가 아니면 모달이 없다 47ms
+### M6 동의 버튼이 POST 를 안 보냄
+  exit=1 ['Tests  2 failed | 261 passed (263)', '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯']
+   × 동의 요청이 실패하면 모달은 그대로 남고 버튼을 다시 누를 수 있다 1056ms
+   × 동의하고 계속하기 → POST /auth/privacy-notice 1회(본문 없음) 뒤에 모달이 닫히고 잠금이 풀린다 42ms
+### M7 모달 문단 한 글자 변경
+  exit=1 ['Tests  2 failed | 261 passed (263)', '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯']
+   × GET /auth/me 가 notice_required:true 면 앱 틀과 함께 모달이 바로 뜨고 문구가 D20 ⑤ 와 글자 그대로다 20ms
+   × 가입 화면에 D20 ④ 고지 문단과 체크 문구가 글자 그대로 있다 127ms
+### M8 403 신호 발행 제거(모달 안 뜸)
+  exit=1 ['Tests  3 failed | 260 passed (263)', '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯']
+   × POST /answers/{id} 403 notice_required → 모달 (떠 있던 칩 질문 복원 뒤 칩을 눌렀을 때) 1035ms
+   × POST /briefings/run 403 notice_required → 모달 1021ms
+   × POST /chat 403 notice_required → 모달 1055ms
+### M9 체크 라벨 한 글자 변경
+  exit=1 ['Tests  4 failed | 259 passed (263)', '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯']
+   × 가입 ↔ 로그인 전환을 하면 체크가 풀린다 35ms
+   × 가입 본문의 privacy_notice_accepted 는 JSON 불리언 true 다(문자열·숫자 아님) 248ms
+   × 가입 화면에 D20 ④ 고지 문단과 체크 문구가 글자 그대로 있다 167ms
+   × 체크 없이는 가입 버튼이 비활성이고, 체크하면 활성, 체크를 풀면 다시 비활성 282ms
+### M10 전환 때 체크 초기화 제거
+  exit=1 ['Tests  1 failed | 262 passed (263)', '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯']
+   × 가입 ↔ 로그인 전환을 하면 체크가 풀린다 138ms
+### M11 모달 잠금 문구 변경
+  exit=1 ['Tests  1 failed | 262 passed (263)', '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯']
+   × GET /auth/me 가 notice_required:true 면 앱 틀과 함께 모달이 바로 뜨고 문구가 D20 ⑤ 와 글자 그대로다 23ms
+### M12 동의 뒤 모달 안 닫음
+  exit=1 ['Tests  2 failed | 261 passed (263)', '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯']
+   × 동의 요청이 실패하면 모달은 그대로 남고 버튼을 다시 누를 수 있다 1047ms
+   × 동의하고 계속하기 → POST /auth/privacy-notice 1회(본문 없음) 뒤에 모달이 닫히고 잠금이 풀린다 1047ms

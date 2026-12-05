@@ -7,6 +7,7 @@ import App, { GATE_NOTICE } from '@/App'
 import { ACCOUNT_NOTICE, BANNER_NOTICE } from '@/components/AppShell'
 import { BRIEFING_NOTICE } from '@/screens/BriefingScreen'
 import { AUTH_NOTICE } from '@/screens/AuthScreen'
+import { PRIVACY_NOTICE } from '@/lib/privacyNotice'
 import { SESSION_STORAGE_KEY } from '@/session'
 import { installFakeMatchMedia } from './helpers'
 
@@ -226,6 +227,7 @@ describe('가입 (POST /auth/signup)', () => {
     render(<App />)
     await screen.findByRole('heading', { name: AUTH_NOTICE.titleLogin })
     await userEvent.setup().click(screen.getByRole('button', { name: AUTH_NOTICE.toSignup }))
+    await userEvent.setup().click(screen.getByLabelText(PRIVACY_NOTICE.checkLabel))
     await fillAndSubmit({ username: 'minji_01', nickname: '민지', password: 'password-1', confirm: 'password-2', submit: AUTH_NOTICE.submitSignup })
     expect(await screen.findByRole('alert')).toHaveTextContent(AUTH_NOTICE.mismatch)
     expect(callsTo(fetchFn, 'POST /api/auth/signup')).toHaveLength(0)
@@ -239,6 +241,7 @@ describe('가입 (POST /auth/signup)', () => {
     render(<App />)
     await screen.findByRole('heading', { name: AUTH_NOTICE.titleLogin })
     await userEvent.setup().click(screen.getByRole('button', { name: AUTH_NOTICE.toSignup }))
+    await userEvent.setup().click(screen.getByLabelText(PRIVACY_NOTICE.checkLabel))
     await fillAndSubmit({ username: 'minji_01', nickname: '민지', password: 'password-1', confirm: 'password-1', submit: AUTH_NOTICE.submitSignup })
     expect(await screen.findByRole('alert')).toHaveTextContent(AUTH_NOTICE.usernameTaken)
     expect(document.querySelector('[data-screen="auth"]')).not.toBeNull()
@@ -255,11 +258,12 @@ describe('가입 (POST /auth/signup)', () => {
     render(<App />)
     await screen.findByRole('heading', { name: AUTH_NOTICE.titleLogin })
     await userEvent.setup().click(screen.getByRole('button', { name: AUTH_NOTICE.toSignup }))
+    await userEvent.setup().click(screen.getByLabelText(PRIVACY_NOTICE.checkLabel))
     await fillAndSubmit({ username: 'x', nickname: '민지', password: 'short', confirm: 'short', submit: AUTH_NOTICE.submitSignup })
     expect(await screen.findByRole('alert')).toHaveTextContent(expected)
   })
 
-  it('201 이면 가입 즉시 로그인된 앱 틀이 열린다 — 본문은 {username, nickname, password}(확인 칸은 보내지 않는다)', async () => {
+  it('201 이면 가입 즉시 로그인된 앱 틀이 열린다 — 본문은 {username, nickname, password, privacy_notice_accepted} 네 키(확인 칸은 보내지 않는다)', async () => {
     const fetchFn = install({
       'GET /api/auth/me': UNAUTH,
       'POST /api/auth/signup': () => json(ME, 201),
@@ -267,9 +271,10 @@ describe('가입 (POST /auth/signup)', () => {
     render(<App />)
     await screen.findByRole('heading', { name: AUTH_NOTICE.titleLogin })
     await userEvent.setup().click(screen.getByRole('button', { name: AUTH_NOTICE.toSignup }))
+    await userEvent.setup().click(screen.getByLabelText(PRIVACY_NOTICE.checkLabel))
     await fillAndSubmit({ username: 'minji_01', nickname: '민지', password: 'password-1', confirm: 'password-1', submit: AUTH_NOTICE.submitSignup })
     await screen.findByRole('textbox', { name: '메시지 입력' })
-    expect(bodyOf(callsTo(fetchFn, 'POST /api/auth/signup')[0])).toEqual({ username: 'minji_01', nickname: '민지', password: 'password-1' })
+    expect(bodyOf(callsTo(fetchFn, 'POST /api/auth/signup')[0])).toEqual({ username: 'minji_01', nickname: '민지', password: 'password-1', privacy_notice_accepted: true })
   })
 })
 
@@ -419,6 +424,7 @@ describe('가입 화면 — 닉네임 칸·중복 확인·사이드바 닉네임
     await user.type(screen.getByLabelText(AUTH_NOTICE.nickname, { exact: true }), '민지')
     await user.type(screen.getByLabelText(AUTH_NOTICE.password, { exact: true }), 'password-1')
     await user.type(screen.getByLabelText(AUTH_NOTICE.confirm), 'password-1')
+    await user.click(screen.getByLabelText(PRIVACY_NOTICE.checkLabel))
     await user.click(screen.getByRole('button', { name: AUTH_NOTICE.submitSignup }))
     await screen.findByRole('textbox', { name: '메시지 입력' })
     expect(callsTo(fetchFn, 'POST /api/auth/signup')).toHaveLength(1)
@@ -430,6 +436,7 @@ describe('가입 화면 — 닉네임 칸·중복 확인·사이드바 닉네임
     await user.type(screen.getByLabelText(AUTH_NOTICE.nickname, { exact: true }), '민지')
     await user.type(screen.getByLabelText(AUTH_NOTICE.password, { exact: true }), 'password-1')
     await user.type(screen.getByLabelText(AUTH_NOTICE.confirm), 'password-1')
+    await user.click(screen.getByLabelText(PRIVACY_NOTICE.checkLabel))
     await user.click(screen.getByRole('button', { name: AUTH_NOTICE.submitSignup }))
     await screen.findByRole('textbox', { name: '메시지 입력' })
     expect(callsTo(fetchFn, 'POST /api/auth/signup')).toHaveLength(1)
@@ -445,6 +452,7 @@ describe('가입 화면 — 닉네임 칸·중복 확인·사이드바 닉네임
     await user.type(screen.getByLabelText(AUTH_NOTICE.nickname, { exact: true }), '민지')
     await user.type(screen.getByLabelText(AUTH_NOTICE.password, { exact: true }), 'password-1')
     await user.type(screen.getByLabelText(AUTH_NOTICE.confirm), 'password-1')
+    await user.click(screen.getByLabelText(PRIVACY_NOTICE.checkLabel))
     await user.click(screen.getByRole('button', { name: AUTH_NOTICE.submitSignup }))
     expect(await screen.findByRole('alert')).toHaveTextContent(expected)
     expect(document.querySelector('[data-screen="auth"]')).not.toBeNull()
@@ -472,6 +480,7 @@ describe('가입 화면 — 닉네임 칸·중복 확인·사이드바 닉네임
     await user.type(screen.getByLabelText(AUTH_NOTICE.nickname, { exact: true }), '심사위원')
     await user.type(screen.getByLabelText(AUTH_NOTICE.password, { exact: true }), 'password-1')
     await user.type(screen.getByLabelText(AUTH_NOTICE.confirm), 'password-1')
+    await user.click(screen.getByLabelText(PRIVACY_NOTICE.checkLabel))
     await user.click(screen.getByRole('button', { name: AUTH_NOTICE.submitSignup }))
     await screen.findByRole('textbox', { name: '메시지 입력' })
     expect(screen.getByTestId('sidebar-nickname')).toHaveTextContent('심사위원')
