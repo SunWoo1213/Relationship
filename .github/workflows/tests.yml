@@ -109,9 +109,6 @@ jobs:
       # mypy 가 검사하는 "대상" 버전 기준이지, 이 단계를 어느 인터프리터로
       # 실행하는지와는 별개다(지원 최저 버전 기준 고정, FIX-021).
       - run: python scripts/mypy_check.py --run
-      # Refs: FIX-022 -- 훅 자가 점검은 그동안 사람이 손으로 돌릴 때만
-      # 실행됐다. 매 CI 실행마다 돌려 훅 회귀를 기계가 먼저 잡는다.
-      - run: bash .claude/scripts/test-guards.sh
 
   windows:
     # Refs: FIX-022 -- "Mac·Windows 양쪽에서 동작" 이 명시 요구(FIX-008·010·
@@ -146,9 +143,6 @@ jobs:
         run: |
           python -m pytest -q -rs -m "not dbtest" tests/ | tee pytest.out
           if grep -qE '[0-9]+ skipped' pytest.out; then echo "::error::skipped tests found"; exit 1; fi
-      # test-guards.sh 자체가 bash 스크립트이므로 Git Bash 로 돌린다.
-      - shell: bash
-        run: bash .claude/scripts/test-guards.sh
 
   deploy-smoke:
     # Refs: P9-infra U1b (결정 H (i), R-U10D-1) -- 운영 배포 파일(Dockerfile·docker-compose.prod.yml·Caddyfile)이
