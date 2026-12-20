@@ -41,10 +41,12 @@ PostgreSQL 의 테스트 전용 DB 에 실제로 붙는다. 포트는 `POSTGRES_
   바깥 트랜잭션은 살아 있고, 픽스처가 끝나면 그 바깥 트랜잭션을 rollback 해
   DB 에 아무 것도 남기지 않는다.
 
-`dbtest` 마커는 `pytest_configure` 에서 등록만 한다 -- **autouse 로 두지
-않는다**. `db_engine`/`db_session` 을 실제로 의존하는 테스트만 그 마커가
-붙어야 skip 사유가 정확하게 나온다(마커만 붙이고 픽스처를 안 쓰면 DB 없이도
-돈다는 오해를 만든다).
+`dbtest` 마커는 `pytest_configure` 에서 등록하고, `pytest_collection_modifyitems`
+가 `db_engine` 을 (직접이든 `db_session` 등을 거쳐서든) 요청하는 테스트에만
+자동으로 붙인다. 모든 테스트에 붙이는 autouse 가 아니다 -- DB 를 실제로 쓰는
+테스트만 Windows CI 의 `-m "not dbtest"` 에서 빠진다. 손으로 붙인 기존 마커는
+그대로 두며(중복은 무해), 새 DB 테스트가 마커를 잊어도 Windows CI 가 skip 으로
+깨지지 않는다(2026-12 `test_agent_fix037.py` 13건 누락 재발 방지).
 """
 
 from __future__ import annotations
@@ -78,6 +80,20 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         "dbtest: 실 PostgreSQL(로컬, POSTGRES_PORT 기본 5433) 접속이 필요한 테스트",
     )
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """DB 픽스처를 쓰는 테스트에 `dbtest` 마커를 자동으로 붙인다.
+
+    `item.fixturenames` 는 간접 요청까지 포함한 픽스처 목록이라 `db_session`
+    을 거쳐 `db_engine` 을 쓰는 경우도 잡힌다. `-m` 선택은 pytest 내장 mark
+    플러그인이 같은 훅에서 하므로, 그보다 먼저 돌도록 `tryfirst=True` 를 준다
+    (훅 순서는 문서가 아니라 등록 순서에 기대므로 명시한다).
+    """
+    for item in items:
+        if "db_engine" in getattr(item, "fixturenames", ()):
+            item.add_marker(pytest.mark.dbtest)
 
 
 @pytest.fixture(scope="session")
