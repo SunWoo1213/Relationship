@@ -44,7 +44,7 @@
       "Bash(git reset --hard:*)"
     ]
   },
-  "worktree": {
-    "bgIsolation": "none"
+  "enabledPlugins": {
+    "superpowers@claude-plugins-official": false
   }
 }
