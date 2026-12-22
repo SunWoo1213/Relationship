@@ -99,6 +99,8 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.llm.models import MODEL_PARAMS, base_model_name
+
 if TYPE_CHECKING:  # pragma: no cover -- 순환 import 회피, 타입 힌트 전용.
     from app.er.types import ERConfig
     from app.push.types import VapidConfig, _VapidPartial
@@ -496,6 +498,15 @@ def openai_model(per_call_env: str | None = None, env: dict[str, str] | None = N
 
 def judge_model(env: dict[str, str] | None = None) -> str:
     return openai_model("LLM_MODEL_JUDGE", env)
+
+
+def fallback_model(per_step_env: str, env: dict[str, str], provider: str) -> str | None:
+    if provider != "openai":
+        return None
+    name = env.get(per_step_env) or env.get("LLM_FALLBACK_MODEL")
+    if name and base_model_name(name) in MODEL_PARAMS:
+        return name
+    return None
 
 
 def user_timezone(env: dict[str, str] | None = None) -> ZoneInfo:
