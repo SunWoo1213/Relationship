@@ -95,7 +95,7 @@ from typing import Any, Callable, Protocol
 
 from app.er.types import Judgement, JudgeUnavailable, ScoredCandidate
 from app.llm.models import model_params
-from app.settings import openai_model
+from app.settings import judge_model
 
 TOOL_NAME = "report_judgement"
 
@@ -362,7 +362,7 @@ class OpenAIJudge:
 
         system, user_text = build_prompt(mention, utterance, candidates)
         allowed_ids = {c.person_id for c in candidates}
-        model = self.model or openai_model("LLM_MODEL_JUDGE")
+        model = self.model or judge_model()
 
         tool_schema = {
             "type": "function",
@@ -830,9 +830,7 @@ def select_provider(env: dict[str, str] | None = None) -> str:
 def judge_from_env(env: dict[str, str] | None = None) -> Judge:
     """`select_provider(env)` -> `JUDGES[name]()` 2단계로 판정기를
     고른다(D11, U1 -- `if provider == "anthropic"` 사다리를 등록표
-    조회로 대체). 모델은 공급자별 env(`ANTHROPIC_MODEL`/`OPENAI_MODEL`/
-    `GEMINI_MODEL`)를 각 판정기 클래스가 읽는다(이 함수는 모델
-    문자열을 여기서 다시 읽지 않는다 -- 단일 출처는 각 Judge 클래스).
+    조회로 대체).
 
     `env` 를 생략하면 `os.environ` 을 읽는다. `.env` 는 읽지 않는다.
     """

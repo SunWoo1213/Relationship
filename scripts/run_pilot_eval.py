@@ -137,7 +137,7 @@ from app.er.types import (
     Judgement,
     ScoredCandidate,
 )
-from app.settings import ER_WEIGHTS, openai_model
+from app.settings import ER_WEIGHTS, judge_model
 from app.tools.context import ToolContext
 from app.tools.types import InvalidValue
 from evaluation import calibration as calibration_mod
@@ -1303,7 +1303,7 @@ def _run_chain(args: argparse.Namespace, scenarios: list[dict[str, Any]]) -> int
         model_configured = f"{STUB_PROVIDER}={STUB_JUDGE_MODEL}"
     else:
         embedding_model = REAL_EMBEDDING_MODEL
-        model_configured = "openai=" + openai_model("LLM_MODEL_JUDGE")
+        model_configured = "openai=" + judge_model()
     run_id = args.run_id or compute_run_id(
         dataset_hash=dataset_hash,
         methods=ALL_METHODS,

@@ -34,9 +34,8 @@ P3-llm-providers U3 가 `GeminiSingleCaller` 를 더한다, D11 등록표 재사
 
 - 후보를 미리 걸러 주지 않는다(그건 이미 제안 방식의 1단계다). 대신 사전
   상태 **전체**를 준다 -- 이 방식이 낼 수 있는 가장 강한 합리적 형태다.
-- 모델·공급자는 제안 방식과 **같은 환경변수**를 읽는다(`LLM_PROVIDER`·
-  `ANTHROPIC_MODEL`·`OPENAI_MODEL`, R-4) -- 모델 차이가 방식 차이로
-  둔갑하지 않게.
+- 모델·공급자는 제안 방식과 **같은 환경변수**를 읽는다 -- 모델 차이가
+  방식 차이로 둔갑하지 않게.
 - 온도 0 고정, 타임아웃·재시도는 `ERConfig` 기본값과 같은 수치(20초·1회)를
   기본으로 쓴다.
 
@@ -118,7 +117,7 @@ from app.er.judge import (
 )
 from app.er.types import JudgeUnavailable
 from app.llm.models import model_params
-from app.settings import openai_model
+from app.settings import judge_model
 from evaluation.resolvers.base import DECISIONS, MentionDecision, ResolverCandidate
 from evaluation.resolvers.exact_match import KnownPerson, load_known_persons
 from evaluation.resolvers.registry import register
@@ -454,7 +453,7 @@ class OpenAISingleCaller:
                 "strict": True,
             },
         }
-        model = self.model or openai_model()
+        model = self.model or judge_model()
 
         response = call_with_error_mapping(
             openai,
@@ -635,9 +634,7 @@ def caller_from_env(
     이 함수는 **자체 공급자 이름 목록·거부 로직을 갖지 않는다**(R-5) --
     미지 이름(표 밖)·비활성 공급자 거부는 `select_provider()` 하나가
     담당하고, 제안 방식(`judge_from_env`)과 이 함수가 같은 환경변수·같은
-    표(`JUDGES`)를 본다(R-4 유지). 모델은 각 caller 가 공급자별
-    env(`ANTHROPIC_MODEL`/`OPENAI_MODEL`/`GEMINI_MODEL`)를 읽으므로 여기서
-    다시 읽지 않는다(단일 출처).
+    표(`JUDGES`)를 본다(R-4 유지).
 
     `client` 는 테스트용 스텁 주입 자리다(네트워크 0).
     """

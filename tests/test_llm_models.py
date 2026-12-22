@@ -124,7 +124,7 @@ SITES = [
         OpenAISingleCaller,
         lambda c: c.complete("시스템", "사용자"),
         _APP_BASE | {"temperature"},
-        None,
+        "LLM_MODEL_JUDGE",
     ),
 ]
 SITES_WITH_PER_CALL_ENV = [s for s in SITES if s.per_call_env is not None]

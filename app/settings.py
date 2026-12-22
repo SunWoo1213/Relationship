@@ -494,6 +494,10 @@ def openai_model(per_call_env: str | None = None, env: dict[str, str] | None = N
     return OPENAI_DEFAULT_MODEL
 
 
+def judge_model(env: dict[str, str] | None = None) -> str:
+    return openai_model("LLM_MODEL_JUDGE", env)
+
+
 def user_timezone(env: dict[str, str] | None = None) -> ZoneInfo:
     """`APP_TIMEZONE` 환경변수(없으면 `DEFAULT_APP_TIMEZONE = "Asia/Seoul"`)
     를 IANA 시간대로 해석한다(FIX-005). 잘못된 이름이면 조용히 UTC 로

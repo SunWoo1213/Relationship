@@ -313,9 +313,7 @@ def test_claude_request_forces_tool_choice_temperature_zero_and_model_from_env(
 def test_openai_request_forces_tool_choice_temperature_zero_and_model_from_env(
     monkeypatch,
 ) -> None:
-    """R-4 -- OpenAI 경로는 `OPENAI_MODEL` 을 읽는다(기본값으로 조용히
-    떨어지면 "제안 방식과 같은 모델" 보장이 깨진다)."""
-
+    monkeypatch.delenv("LLM_MODEL_JUDGE", raising=False)
     monkeypatch.setenv("OPENAI_MODEL", "gpt-test-model")
     caller, client = _openai_caller(_payload(matched_person_id=2))
 
@@ -346,6 +344,7 @@ def test_claude_caller_model_defaults_without_env(monkeypatch) -> None:
 
 
 def test_openai_caller_reads_openai_model_at_call_time(monkeypatch) -> None:
+    monkeypatch.delenv("LLM_MODEL_JUDGE", raising=False)
     monkeypatch.delenv("OPENAI_MODEL", raising=False)
     caller, client = _openai_caller(_payload())
     monkeypatch.setenv("OPENAI_MODEL", "gpt-x")
@@ -356,6 +355,7 @@ def test_openai_caller_reads_openai_model_at_call_time(monkeypatch) -> None:
 
 
 def test_openai_caller_model_default_without_env(monkeypatch) -> None:
+    monkeypatch.delenv("LLM_MODEL_JUDGE", raising=False)
     monkeypatch.delenv("OPENAI_MODEL", raising=False)
     caller, client = _openai_caller(_payload())
 
