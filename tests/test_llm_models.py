@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib
 import json
 import typing
 from dataclasses import dataclass
@@ -19,6 +18,7 @@ from app.briefing.compose import OpenAIBriefingComposer
 from app.briefing.types import BriefingInput
 from app.er.judge import OpenAIJudge
 from app.er.types import ScoredCandidate
+from app.llm.models import MODEL_PARAMS, base_model_name, model_params
 from app.memory.extract import ExtractEvent, OpenAIFactExtractor
 from evaluation.resolvers.llm_single import OpenAISingleCaller
 
@@ -215,12 +215,8 @@ def test_explicit_model_argument_also_gets_table_arguments(site):
     assert _extras(site, sent) == {"reasoning_effort": "none"}
 
 
-def _model_table() -> dict[str, dict[str, Any]]:
-    return importlib.import_module("app.llm.models").MODEL_PARAMS
-
-
 def test_every_table_row_is_accepted_by_the_installed_openai_sdk():
-    table = _model_table()
+    table = MODEL_PARAMS
     assert table, "표가 비어 있다"
     allowed_efforts = set(typing.get_args(typing.get_args(ReasoningEffort)[0]))
 
@@ -253,3 +249,61 @@ def test_every_table_row_is_accepted_by_the_installed_openai_sdk():
         assert {k: body.get(k) for k in expected} == expected, model
         if "reasoning_effort" in params:
             assert params["reasoning_effort"] in allowed_efforts, model
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("gpt-6-luna-2027-03-01", "gpt-6-luna"),
+        ("gpt-4o-mini-2024-07-18", "gpt-4o-mini"),
+        ("unknown-model-2027-01-01", "unknown-model"),
+        ("gpt-6-luna", "gpt-6-luna"),
+        ("gpt-4o-mini", "gpt-4o-mini"),
+    ],
+)
+def test_base_model_name_drops_one_trailing_date(name, expected):
+    assert base_model_name(name) == expected
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "gpt-6-luna-2027-03-01\n",
+        "gpt-6-luna-２０２７-０３-０１",
+        "gpt-6-luna-٢٠٢٧-٠٣-٠١",
+        "gpt-6-luna-2027-3-1",
+        "gpt-6-luna-20270301",
+        "gpt-6-luna-2027-03-01-preview",
+        "gpt-6-luna-2027-03",
+        "-2027-03-01",
+        "2027-03-01",
+        "",
+    ],
+)
+def test_base_model_name_leaves_everything_else_unchanged(name):
+    assert base_model_name(name) == name
+
+
+def test_base_model_name_drops_only_the_last_date():
+    assert base_model_name("m-2026-01-01-2027-03-01") == "m-2026-01-01"
+
+
+def test_dated_name_gets_the_arguments_of_its_base_model():
+    assert model_params("gpt-6-luna-2027-03-01") == MODEL_PARAMS["gpt-6-luna"]
+    assert model_params("gpt-4o-mini-2024-07-18") == MODEL_PARAMS["gpt-4o-mini"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["gpt-6-luna-mini", "gpt-6", "gpt-6-luna-2027-03-01\n", "GPT-6-LUNA", "gpt-6-luna "],
+)
+def test_names_that_only_resemble_a_table_model_get_nothing_extra(name):
+    assert model_params(name) == {}
+
+
+@pytest.mark.parametrize("site", SITES, ids=_ids)
+def test_dated_model_is_sent_as_written_with_its_base_arguments(site, monkeypatch):
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-6-luna-2027-03-01")
+    sent = _send(site)
+    assert sent["model"] == "gpt-6-luna-2027-03-01"
+    assert _extras(site, sent) == MODEL_PARAMS["gpt-6-luna"]
