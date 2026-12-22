@@ -5,6 +5,7 @@ from typing import Any
 
 MODEL_PARAMS: dict[str, dict[str, Any]] = {
     "gpt-6-luna": {"reasoning_effort": "none"},
+    "gpt-5.6-luna": {"reasoning_effort": "none"},
     "gpt-4o-mini": {},
 }
 

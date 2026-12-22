@@ -307,3 +307,12 @@ def test_dated_model_is_sent_as_written_with_its_base_arguments(site, monkeypatc
     sent = _send(site)
     assert sent["model"] == "gpt-6-luna-2027-03-01"
     assert _extras(site, sent) == MODEL_PARAMS["gpt-6-luna"]
+
+
+@pytest.mark.parametrize("model", ["gpt-5.6-luna", "gpt-5.6-luna-2026-11-05"])
+@pytest.mark.parametrize("site", SITES, ids=_ids)
+def test_fallback_candidate_is_sent_with_reasoning_off(site, model, monkeypatch):
+    monkeypatch.setenv("OPENAI_MODEL", model)
+    sent = _send(site)
+    assert sent["model"] == model
+    assert _extras(site, sent) == {"reasoning_effort": "none"}
