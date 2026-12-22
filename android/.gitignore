@@ -1,0 +1,15 @@
+# Gradle 캐시와 빌드 결과
+.gradle/
+.kotlin/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# 이 Mac 의 SDK 경로가 들어간다(Android Studio 가 만든다)
+local.properties
+
+# Android Studio 개인 설정
+.idea/
+*.iml
+.DS_Store

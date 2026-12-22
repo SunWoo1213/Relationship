@@ -1,0 +1,10 @@
+# 빌드 결과
+build/
+DerivedData/
+*.xcresult
+
+# 사람마다 다른 Xcode 데이터
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+.DS_Store
