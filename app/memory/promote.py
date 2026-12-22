@@ -338,6 +338,7 @@ def _promote_and_trace(ctx: ToolContext, person_id: int, extractor: FactExtracto
         rejected=validated.rejected,
         llm_provider=extraction.provider,
         llm_model=extraction.model,
+        llm_call=extraction.llm_call,
         tokens_in=extraction.tokens_in,
         tokens_out=extraction.tokens_out,
     )

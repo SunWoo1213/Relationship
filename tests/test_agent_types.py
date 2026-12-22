@@ -41,6 +41,7 @@ from app.agent import (
     TurnResult,
 )
 from app.db.models import EVENT_TYPES, RELATION_TAGS
+from app.llm.call import LlmCall
 from app.tools.types import InvalidValue, PendingQuestionOut
 
 # ---------------------------------------------------------------------------
@@ -129,6 +130,25 @@ def test_proposal_to_dict_nests_tool_calls_and_raw():
     d = proposal.to_dict()
     assert d["tool_calls"] == [{"name": "add_event", "args": {"person": "민수"}}]
     assert d["raw"] == {"tool_calls": [{"name": "add_event", "args": {"person": "민수"}}]}
+
+
+def test_proposal_to_dict_records_the_model_call():
+    proposal = Proposal(
+        model="gpt-6-luna-2027-01-01",
+        llm_call=LlmCall(requested_model="gpt-6-luna", elapsed_ms=812),
+    )
+
+    assert json.loads(json.dumps(proposal.to_dict()))["llm"] == {
+        "model": "gpt-6-luna-2027-01-01",
+        "requested_model": "gpt-6-luna",
+        "fallback_used": False,
+        "primary_error": None,
+        "elapsed_ms": 812,
+    }
+
+
+def test_proposal_without_a_call_record_stores_only_the_model():
+    assert Proposal().to_dict()["llm"] == {"model": None}
 
 
 # ---------------------------------------------------------------------------

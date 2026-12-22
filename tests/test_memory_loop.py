@@ -204,11 +204,30 @@ def test_extractor_failure_is_isolated_event_survives_and_memory_error_is_record
         "person_id": person.id,
         "stage": "promote",
         "error": "JudgeUnavailable",
+        "message": "timeout",
     }
 
     # 롤백된 memory_pattern/memory_promote 중간 trace 는 남지 않는다.
     assert _trace_rows(db_session, session_id, "memory_pattern") == []
     assert _trace_rows(db_session, session_id, "memory_promote") == []
+
+
+class _LeakyExtractor:
+    def extract(self, person, existing_facts, events):
+        raise ValueError("오늘 민수랑 또 싸웠어")
+
+
+@dbtest
+def test_memory_error_keeps_only_the_class_name_for_other_exceptions(db_session):
+    person = _make_person(db_session, display_name="민수")
+    for _ in range(5):
+        _add_event(db_session, person)
+    ctx = _ctx(db_session, session_id="loop-u6-leaky")
+
+    hooks_module.after_record(ctx, [person.id], _LeakyExtractor())
+
+    error_rows = _trace_rows(db_session, "loop-u6-leaky", "memory_error")
+    assert error_rows[0].output == {"person_id": person.id, "stage": "promote", "error": "ValueError"}
 
 
 # ---------------------------------------------------------------------------

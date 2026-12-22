@@ -123,6 +123,7 @@ from app.briefing.types import (
 )
 from app.db.models import AgentTrace
 from app.er.types import JudgeUnavailable
+from app.llm.call import llm_trace
 from app.settings import BRIEFING_LEAD_HOURS
 from app.tools.context import ToolContext
 
@@ -248,7 +249,7 @@ def run_briefings(
                         composed.suggestion.to_dict() if composed.suggestion is not None else None
                     ),
                     "rejected": rejected,
-                    "llm": {"provider": composed.provider, "model": composed.model},
+                    "llm": {"provider": composed.provider, **llm_trace(composed.model, composed.llm_call)},
                     "push": push_status,
                 }
                 if fallback_reason is not None:

@@ -247,6 +247,7 @@ from app.er import (
     apply_resolution,
     resolve,
 )
+from app.llm.call import LlmCall, llm_trace
 from app.memory import FactExtractor, after_record
 from app.settings import (
     LOOP_MAX_MENTIONS,
@@ -1216,6 +1217,8 @@ class _QueryTrace:
     rejected_answer: str | None
     reply: str
     tokens: tuple[int, int] = field(default=(0, 0), repr=False)
+    model: str | None = None
+    llm_call: LlmCall | None = None
 
     def trace_tokens(self) -> tuple[int, int]:
         return self.tokens
@@ -1232,6 +1235,7 @@ class _QueryTrace:
             "fallback_reason": self.fallback_reason,
             "rejected_answer": self.rejected_answer,
             "reply": self.reply,
+            "llm": llm_trace(self.model, self.llm_call),
         }
 
 
@@ -1390,6 +1394,8 @@ def _query_finish(
     fallback_reason: str | None = None
     rejected_answer: str | None = None
     tokens = (0, 0)
+    model: str | None = None
+    llm_call: LlmCall | None = None
 
     if not mentions:
         reply, source = no_mention_reply(), _SRC_NO_MENTION
@@ -1419,6 +1425,7 @@ def _query_finish(
                 fallback_reason = f"answerer_error:{exc}"
             else:
                 tokens = answer.trace_tokens()
+                model, llm_call = answer.model, answer.llm_call
                 invalid = validate_query_answer(answer.text)
                 if invalid is None:
                     reply, source = answer.text.strip(), _SRC_LLM
@@ -1444,6 +1451,8 @@ def _query_finish(
             rejected_answer=rejected_answer,
             reply=reply,
             tokens=tokens,
+            model=model,
+            llm_call=llm_call,
         ),
     )
     query_trace_id = ctx.last_trace_id

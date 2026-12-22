@@ -82,6 +82,7 @@ from collections.abc import Mapping, Sequence
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.models import AgentTrace
+from app.er.types import JudgeUnavailable
 from app.memory.direct_facts import link_direct_facts
 from app.memory.extract import ExistingFact, Extraction, ExtractEvent, FactExtractor, extractor_from_env
 from app.memory.patterns import detect_patterns
@@ -124,11 +125,11 @@ class _LazyFactExtractor:
 def _record_memory_error(ctx: ToolContext, *, person_id: int, stage: str, error: Exception) -> None:
     """`memory_error` trace 행 1개(결정 F). **세이브포인트 롤백이 끝난
     뒤** 바깥 트랜잭션에서만 부른다(모듈 docstring "실패 격리" 참고) --
-    안에서 add()+flush() 하면 그 행도 롤백과 함께 사라진다. output 은
-    `{person_id, stage, error}` 뿐이다 -- 프롬프트·공급자명·키 원문은
-    담지 않는다(security §1, `error` 는 `type(error).__name__` 만)."""
+    안에서 add()+flush() 하면 그 행도 롤백과 함께 사라진다."""
 
     payload = {"person_id": person_id, "stage": stage, "error": type(error).__name__}
+    if isinstance(error, JudgeUnavailable):
+        payload["message"] = str(error)
     ctx.session.add(
         AgentTrace(
             session_id=ctx.session_id,

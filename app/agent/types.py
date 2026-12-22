@@ -35,7 +35,7 @@ from datetime import datetime
 from typing import Any
 
 from app.db.models import EVENT_TYPES, QUESTION_KINDS, RELATION_TAGS
-from app.llm.call import LlmCall
+from app.llm.call import LlmCall, llm_trace
 from app.tools.types import InvalidValue, PendingQuestionOut
 
 # ---------------------------------------------------------------------------
@@ -192,6 +192,7 @@ class Proposal:
             "tool_calls": [c.to_dict() for c in self.tool_calls],
             "raw": dict(self.raw),
             "intent": self.intent,
+            "llm": llm_trace(self.model, self.llm_call),
         }
 
 

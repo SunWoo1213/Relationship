@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from app.llm.call import LlmCall
+from app.llm.call import LlmCall, llm_trace
 
 # ---------------------------------------------------------------------------
 # 패턴 감지 결과 (U2 `detect_patterns()` 가 반환. 로직은 아직 없음)
@@ -225,6 +225,7 @@ class PromotionResult:
     rejected: list[RejectedFact] = field(default_factory=list)
     llm_provider: str | None = None
     llm_model: str | None = None
+    llm_call: LlmCall | None = None
     tokens_in: int = 0
     tokens_out: int = 0
 
@@ -241,7 +242,7 @@ class PromotionResult:
             "considered_event_ids": list(self.considered_event_ids),
             "facts": [fact.to_dict() for fact in self.facts],
             "rejected": [rejected.to_dict() for rejected in self.rejected],
-            "llm": {"provider": self.llm_provider, "model": self.llm_model},
+            "llm": {"provider": self.llm_provider, **llm_trace(self.llm_model, self.llm_call)},
         }
 
     def trace_tokens(self) -> tuple[int, int]:

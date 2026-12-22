@@ -731,6 +731,7 @@ def test_k_loop_query_output_schema(db_session, fake_embedder):
         "fallback_reason",
         "rejected_answer",
         "reply",
+        "llm",
     }
     assert out["intent"] == "query"
     assert set(out["resolutions"][0]) == {
