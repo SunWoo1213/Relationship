@@ -622,6 +622,18 @@ def _provider_model(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _require_requested_models(answered: Sequence[str], requested: Mapping[str, str]) -> None:
+    from app.llm.models import base_model_name
+
+    allowed = {base_model_name(model) for model in requested.values()}
+    unexpected = [model for model in answered if base_model_name(model) not in allowed]
+    if unexpected:
+        raise CurveError(
+            f"real run answered by {unexpected} but requested {sorted(requested.values())}"
+            " -- D21 결정 13: 평가 수치는 요청한 모델 하나의 것이어야 한다"
+        )
+
+
 def build_metrics_document(
     rows: Iterable[Mapping[str, Any]],
     *,
@@ -659,6 +671,8 @@ def build_metrics_document(
         document[method] = json.loads(json.dumps(methods_block[method], ensure_ascii=False))
 
     identity = _provider_model(row_list)
+    if run_mode == "real":
+        _require_requested_models(identity["models_observed"], model_configured or {})
     meta = dict(base_meta)
     meta.update(
         {

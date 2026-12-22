@@ -303,6 +303,61 @@ def test_two_models_leave_singleton_fields_null() -> None:
     assert doc["meta"]["providers_observed"] == ["gemini", "openai"]
 
 
+def _rows_answered_by(proposed: str, baseline: str) -> list[dict[str, Any]]:
+    rows = scenario_rows(detail_identity={"provider": "openai", "model": proposed})
+    for row in rows:
+        if row["method"] == "llm_single":
+            row["detail"] = {"provider": "openai", "model": baseline}
+    return rows
+
+
+@pytest.mark.parametrize(
+    "answered",
+    ["gpt-6-luna", "gpt-6-luna-2026-11-30"],
+    ids=["same-name", "dated-snapshot"],
+)
+def test_real_run_accepts_answers_from_the_requested_model(answered: str) -> None:
+    doc = build_metrics_document(
+        _rows_answered_by(answered, answered),
+        model_configured={"openai": "gpt-6-luna"},
+        run_mode="real",
+    )
+    assert doc["meta"]["model"] == answered
+
+
+def test_real_run_rejects_an_answer_from_another_model() -> None:
+    rows = _rows_answered_by("gpt-6-luna", "gpt-5.6-luna")
+    with pytest.raises(CurveError, match=r"gpt-5\.6-luna.*gpt-6-luna"):
+        build_metrics_document(
+            rows,
+            model_configured={"openai": "gpt-6-luna"},
+            run_mode="real",
+        )
+
+
+def test_real_run_skips_failed_rows_without_a_model() -> None:
+    rows = _rows_answered_by("gpt-6-luna", "gpt-6-luna")
+    for row in rows:
+        if row["method"] == "llm_single" and row["mention_index"] == 1:
+            row["detail"] = {"provider": None, "model": None}
+    doc = build_metrics_document(
+        rows,
+        model_configured={"openai": "gpt-6-luna"},
+        run_mode="real",
+    )
+    assert doc["meta"]["models_observed"] == ["gpt-6-luna"]
+
+
+def test_stub_run_keeps_recording_two_stub_names_without_a_model() -> None:
+    doc = build_metrics_document(
+        _rows_answered_by("stub-judge", "stub-single"),
+        model_configured={"stub": "stub-judge"},
+        run_mode="stub",
+    )
+    assert doc["meta"]["model"] is None
+    assert doc["meta"]["models_observed"] == ["stub-judge", "stub-single"]
+
+
 def test_metrics_blocks_are_copied_not_recomputed(document: dict[str, Any]) -> None:
     metrics = compute_metrics(scenario_rows())
     for method in METHODS:
