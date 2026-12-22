@@ -109,8 +109,16 @@ from app.er.judge import (
 )
 from app.er.types import JudgeUnavailable
 from app.llm.call import LlmCall, elapsed_ms_since
+from app.llm.fallback import FallbackStep
 from app.llm.models import model_params
-from app.settings import BRIEFING_SUGGESTION_MAX_CHARS, ER_JUDGE_MAX_RETRIES, ER_JUDGE_TIMEOUT, PATTERN_KEY_PREFIX, openai_model
+from app.settings import (
+    BRIEFING_SUGGESTION_MAX_CHARS,
+    ER_JUDGE_MAX_RETRIES,
+    ER_JUDGE_TIMEOUT,
+    PATTERN_KEY_PREFIX,
+    fallback_model,
+    openai_model,
+)
 
 # ---------------------------------------------------------------------------
 # BriefingComposer Protocol
@@ -944,7 +952,16 @@ def composer_from_env(env: dict[str, str] | None = None) -> BriefingComposer:
     `BRIEFING_COMPOSERS[name]()`. `extractor_from_env()`/`judge_from_env()`
     와 같은 2단계 패턴이다(D11). `env` 를 생략하면 `os.environ` 을 읽는다."""
 
-    return BRIEFING_COMPOSERS[select_provider(env)]()
+    env = dict(os.environ) if env is None else env
+    name = select_provider(env)
+    primary = openai_model("LLM_MODEL_COMPOSE")
+    fallback = fallback_model("LLM_FALLBACK_MODEL_COMPOSE", env, name, primary=primary)
+    if fallback is None:
+        return BRIEFING_COMPOSERS[name]()
+    return FallbackStep(
+        OpenAIBriefingComposer(model=primary),
+        OpenAIBriefingComposer(model=fallback, max_retries=0),
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -62,6 +62,7 @@ from app.er.judge import (
 )
 from app.er.types import JudgeUnavailable
 from app.llm.call import LlmCall, elapsed_ms_since
+from app.llm.fallback import FallbackStep
 from app.llm.models import model_params
 from app.settings import (
     ER_JUDGE_MAX_RETRIES,
@@ -69,6 +70,7 @@ from app.settings import (
     QUERY_ANSWER_MAX_CHARS,
     QUERY_ANSWER_MAX_LINES,
     QUERY_TIMELINE_LIMIT,
+    fallback_model,
     openai_model,
     user_timezone,
 )
@@ -552,7 +554,16 @@ QUERY_ANSWERERS: dict[str, Callable[[], QueryAnswerer]] = {
 def answerer_from_env(env: dict[str, str] | None = None) -> QueryAnswerer:
     """`select_provider(env)` -> `QUERY_ANSWERERS[name]()` (D11)."""
 
-    return QUERY_ANSWERERS[select_provider(env)]()
+    env = dict(os.environ) if env is None else env
+    name = select_provider(env)
+    primary = openai_model("LLM_MODEL_RESPOND")
+    fallback = fallback_model("LLM_FALLBACK_MODEL_RESPOND", env, name, primary=primary)
+    if fallback is None:
+        return QUERY_ANSWERERS[name]()
+    return FallbackStep(
+        OpenAIQueryAnswerer(model=primary),
+        OpenAIQueryAnswerer(model=fallback, max_retries=0),
+    )
 
 
 @dataclass

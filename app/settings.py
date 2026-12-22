@@ -500,13 +500,18 @@ def judge_model(env: dict[str, str] | None = None) -> str:
     return openai_model("LLM_MODEL_JUDGE", env)
 
 
-def fallback_model(per_step_env: str, env: dict[str, str], provider: str) -> str | None:
+def fallback_model(
+    per_step_env: str, env: dict[str, str], provider: str, *, primary: str | None = None
+) -> str | None:
     if provider != "openai":
         return None
     name = env.get(per_step_env) or env.get("LLM_FALLBACK_MODEL")
-    if name and base_model_name(name) in MODEL_PARAMS:
-        return name
-    return None
+    if not name:
+        return None
+    base = base_model_name(name)
+    if base not in MODEL_PARAMS or (primary is not None and base == base_model_name(primary)):
+        return None
+    return name
 
 
 def user_timezone(env: dict[str, str] | None = None) -> ZoneInfo:

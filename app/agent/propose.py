@@ -96,8 +96,9 @@ from app.er.judge import (
 from app.er.types import JudgeUnavailable
 from app.memory import FACT_KEY_DESCRIPTIONS, FACT_KEYS
 from app.llm.call import LlmCall, elapsed_ms_since
+from app.llm.fallback import FallbackStep
 from app.llm.models import model_params
-from app.settings import ER_JUDGE_MAX_RETRIES, ER_JUDGE_TIMEOUT, openai_model
+from app.settings import ER_JUDGE_MAX_RETRIES, ER_JUDGE_TIMEOUT, fallback_model, openai_model
 
 TOOL_NAMES = app_tools.TOOL_NAMES
 
@@ -614,7 +615,16 @@ def proposer_from_env(env: dict[str, str] | None = None) -> Proposer:
     `PROPOSERS` 를 쓴다. `env` 를 생략하면 `os.environ` 을 읽는다(`judge_
     from_env()` 와 같은 규약)."""
 
-    return PROPOSERS[select_provider(env)]()
+    env = dict(os.environ) if env is None else env
+    name = select_provider(env)
+    primary = openai_model("LLM_MODEL_PROPOSE")
+    fallback = fallback_model("LLM_FALLBACK_MODEL_PROPOSE", env, name, primary=primary)
+    if fallback is None:
+        return PROPOSERS[name]()
+    return FallbackStep(
+        OpenAIProposer(model=primary),
+        OpenAIProposer(model=fallback, max_retries=0),
+    )
 
 
 # ---------------------------------------------------------------------------

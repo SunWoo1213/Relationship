@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -45,20 +47,44 @@ def answering_model(requested: str) -> str:
     return requested + ANSWER_DATE_SUFFIX
 
 
+@dataclass(frozen=True)
+class Failure:
+    status: int
+    code: str | None = None
+    headers: dict[str, str] = field(default_factory=dict)
+
+
+SCHEMA_FAILURE = Failure(200)
+
+
 class FakeOpenAIServer:
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
+        self.failures: dict[str, Failure] = {}
+        self.delay_ms = 0
         server = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 server.requests.append(body)
-                tool_name = body["tool_choice"]["function"]["name"]
-                payload = json.dumps(_completion(body["model"], tool_name)).encode()
-                self.send_response(200)
+                time.sleep(server.delay_ms / 1000)
+                failure = server.failures.get(body["model"])
+                if failure is None:
+                    self._reply(200, _completion(body["model"], body["tool_choice"]["function"]["name"]), {})
+                elif failure == SCHEMA_FAILURE:
+                    self._reply(200, _completion(body["model"], None), {})
+                else:
+                    error = {"error": {"message": "m", "type": failure.code, "code": failure.code}}
+                    self._reply(failure.status, error, {"retry-after-ms": "1", **failure.headers})
+
+            def _reply(self, status: int, body: dict[str, Any], headers: dict[str, str]) -> None:
+                payload = json.dumps(body).encode()
+                self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
+                for name, value in headers.items():
+                    self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(payload)
 
@@ -67,7 +93,7 @@ class FakeOpenAIServer:
 
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.base_url = f"http://127.0.0.1:{self._httpd.server_address[1]}/v1"
-        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread = threading.Thread(target=self._httpd.serve_forever, args=(0.01,), daemon=True)
 
     def __enter__(self) -> FakeOpenAIServer:
         self._thread.start()
@@ -79,29 +105,22 @@ class FakeOpenAIServer:
         self._thread.join()
 
 
-def _completion(requested_model: str, tool_name: str) -> dict[str, Any]:
+def _completion(requested_model: str, tool_name: str | None) -> dict[str, Any]:
+    message: dict[str, Any] = {"role": "assistant", "content": None}
+    if tool_name is not None:
+        message["tool_calls"] = [
+            {
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": tool_name, "arguments": json.dumps(TOOL_ARGS[tool_name])},
+            }
+        ]
     return {
         "id": "chatcmpl-fake",
         "object": "chat.completion",
         "created": 0,
         "model": answering_model(requested_model),
-        "choices": [
-            {
-                "index": 0,
-                "finish_reason": "stop",
-                "message": {
-                    "role": "assistant",
-                    "content": None,
-                    "tool_calls": [
-                        {
-                            "id": "call_1",
-                            "type": "function",
-                            "function": {"name": tool_name, "arguments": json.dumps(TOOL_ARGS[tool_name])},
-                        }
-                    ],
-                },
-            }
-        ],
+        "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
         "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18},
     }
 
@@ -114,4 +133,5 @@ def fake_openai_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeOpenAIServe
         monkeypatch.setenv("OPENAI_BASE_URL", server.base_url)
         monkeypatch.setenv("OPENAI_API_KEY", FAKE_KEY)
         monkeypatch.setenv("LLM_PROVIDER", "openai")
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1")
         yield server

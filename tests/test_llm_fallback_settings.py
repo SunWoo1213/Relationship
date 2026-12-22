@@ -73,3 +73,14 @@ def test_env_example_lists_fallback_keys_with_no_judge_key():
         ("LLM_FALLBACK_MODEL_RESPOND", ""),
         ("LLM_FALLBACK_MODEL_COMPOSE", ""),
     ]
+
+
+@pytest.mark.parametrize("primary", ["gpt-5.6-luna", "gpt-5.6-luna-2026-11-05"])
+def test_no_fallback_to_the_primary_model_itself(primary):
+    env = {"LLM_FALLBACK_MODEL": "gpt-5.6-luna"}
+    assert fallback_model(STEP, env, "openai", primary=primary) is None
+
+
+def test_fallback_to_a_different_model_than_the_primary():
+    env = {"LLM_FALLBACK_MODEL": "gpt-5.6-luna"}
+    assert fallback_model(STEP, env, "openai", primary="gpt-6-luna") == "gpt-5.6-luna"

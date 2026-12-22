@@ -93,8 +93,16 @@ from app.er.judge import (
 from app.er.types import JudgeUnavailable
 from app.memory.types import FACT_KEY_DESCRIPTIONS, FACT_KEYS, ExtractedFact, Extraction, RejectedFact
 from app.llm.call import LlmCall, elapsed_ms_since
+from app.llm.fallback import FallbackStep
 from app.llm.models import model_params
-from app.settings import ER_JUDGE_MAX_RETRIES, ER_JUDGE_TIMEOUT, MEMORY_MAX_FACTS, PATTERN_KEY_PREFIX, openai_model
+from app.settings import (
+    ER_JUDGE_MAX_RETRIES,
+    ER_JUDGE_TIMEOUT,
+    MEMORY_MAX_FACTS,
+    PATTERN_KEY_PREFIX,
+    fallback_model,
+    openai_model,
+)
 
 # ---------------------------------------------------------------------------
 # 입력 타입 (이 단위가 정한 것 1 -- 모듈 docstring 참고)
@@ -637,7 +645,16 @@ def extractor_from_env(env: dict[str, str] | None = None) -> FactExtractor:
     `proposer_from_env()`/`judge_from_env()` 와 같은 2단계 패턴이다(D11).
     `env` 를 생략하면 `os.environ` 을 읽는다."""
 
-    return FACT_EXTRACTORS[select_provider(env)]()
+    env = dict(os.environ) if env is None else env
+    name = select_provider(env)
+    primary = openai_model("LLM_MODEL_EXTRACT")
+    fallback = fallback_model("LLM_FALLBACK_MODEL_EXTRACT", env, name, primary=primary)
+    if fallback is None:
+        return FACT_EXTRACTORS[name]()
+    return FallbackStep(
+        OpenAIFactExtractor(model=primary),
+        OpenAIFactExtractor(model=fallback, max_retries=0),
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -721,6 +721,8 @@ def test_extractor_from_env_rejects_disabled_provider():
 
 def test_extractor_from_env_uses_os_environ_when_env_omitted(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.delenv("LLM_FALLBACK_MODEL", raising=False)
+    monkeypatch.delenv("LLM_FALLBACK_MODEL_EXTRACT", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", _FAKE_KEY_MARKER)
     extractor = extractor_from_env()
     assert isinstance(extractor, OpenAIFactExtractor)
