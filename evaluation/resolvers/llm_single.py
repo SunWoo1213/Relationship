@@ -117,6 +117,8 @@ from app.er.judge import (
     select_provider,
 )
 from app.er.types import JudgeUnavailable
+from app.llm.models import model_params
+from app.settings import openai_model
 from evaluation.resolvers.base import DECISIONS, MentionDecision, ResolverCandidate
 from evaluation.resolvers.exact_match import KnownPerson, load_known_persons
 from evaluation.resolvers.registry import register
@@ -424,9 +426,7 @@ class ClaudeSingleCaller:
 
 @dataclass
 class OpenAISingleCaller:
-    """OpenAI SDK, function calling 1회. `OpenAIJudge` 와 같은 형태이고
-    `model` 기본값은 env `OPENAI_MODEL`(R-4 -- 공급자 중립을 말하면서
-    Claude 모델 변수만 읽으면 "제안 방식과 같은 모델" 보장이 깨진다)."""
+    """OpenAI SDK, function calling 1회. `OpenAIJudge` 와 같은 형태다."""
 
     provider: str = "openai"
     model: str | None = None
@@ -435,8 +435,6 @@ class OpenAISingleCaller:
     max_retries: int = DEFAULT_MAX_RETRIES
 
     def __post_init__(self) -> None:
-        if self.model is None:
-            self.model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
         if self.client is None:
             import openai  # 지연 import.
 
@@ -456,11 +454,12 @@ class OpenAISingleCaller:
                 "strict": True,
             },
         }
+        model = self.model or openai_model()
 
         response = call_with_error_mapping(
             openai,
             lambda: self.client.chat.completions.create(
-                model=self.model,
+                model=model,
                 temperature=0,
                 messages=[
                     {"role": "system", "content": system},
@@ -468,6 +467,7 @@ class OpenAISingleCaller:
                 ],
                 tools=[tool_schema],
                 tool_choice={"type": "function", "function": {"name": TOOL_NAME}},
+                **model_params(model),
             ),
         )
 
@@ -491,7 +491,7 @@ class OpenAISingleCaller:
             raw=arguments,
             tokens_in=getattr(usage, "prompt_tokens", 0) if usage is not None else 0,
             tokens_out=getattr(usage, "completion_tokens", 0) if usage is not None else 0,
-            model=getattr(response, "model", self.model),
+            model=getattr(response, "model", model),
             provider=self.provider,
         )
 
@@ -635,7 +635,7 @@ def caller_from_env(
     이 함수는 **자체 공급자 이름 목록·거부 로직을 갖지 않는다**(R-5) --
     미지 이름(표 밖)·비활성 공급자 거부는 `select_provider()` 하나가
     담당하고, 제안 방식(`judge_from_env`)과 이 함수가 같은 환경변수·같은
-    표(`JUDGES`)를 본다(R-4 유지). 모델은 각 caller 생성자가 공급자별
+    표(`JUDGES`)를 본다(R-4 유지). 모델은 각 caller 가 공급자별
     env(`ANTHROPIC_MODEL`/`OPENAI_MODEL`/`GEMINI_MODEL`)를 읽으므로 여기서
     다시 읽지 않는다(단일 출처).
 

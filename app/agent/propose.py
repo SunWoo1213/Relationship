@@ -71,8 +71,7 @@ ISO 8601 문자열이면 `datetime` 으로 바꾼다(형식 변환만). 비어 �
 새로 만들지 않고 `app.settings.ER_JUDGE_TIMEOUT`/`ER_JUDGE_MAX_RETRIES`
 를 재사용한다. 모델 env 이름(`ANTHROPIC_MODEL`/`OPENAI_MODEL`/
 `GEMINI_MODEL`)도 `judge.py` 의 `*Judge` 클래스와 같은 이름을 그대로
-쓴다 -- ER 판정과 추출 제안이 같은 모델을 쓰는 것을 전제한다(별도
-`LOOP_PROPOSE_MODEL` 류 이름은 01-plan 산출물 목록에 없다).
+쓴다 -- ER 판정과 추출 제안이 같은 모델을 쓰는 것을 전제한다.
 """
 
 from __future__ import annotations
@@ -95,7 +94,8 @@ from app.er.judge import (
 )
 from app.er.types import JudgeUnavailable
 from app.memory import FACT_KEY_DESCRIPTIONS, FACT_KEYS
-from app.settings import ER_JUDGE_MAX_RETRIES, ER_JUDGE_TIMEOUT
+from app.llm.models import model_params
+from app.settings import ER_JUDGE_MAX_RETRIES, ER_JUDGE_TIMEOUT, openai_model
 
 TOOL_NAMES = app_tools.TOOL_NAMES
 
@@ -467,8 +467,7 @@ class ClaudeProposer:
 @dataclass
 class OpenAIProposer:
     """OpenAI SDK 로 인식 단계를 수행한다. `judge.py::OpenAIJudge` 와 같은
-    관례(생성 시점에 `OPENAI_MODEL` 을 읽는다, 키는 SDK 가 환경변수에서
-    직접 읽는다)."""
+    관례(키는 SDK 가 환경변수에서 직접 읽는다)."""
 
     model: str | None = None
     client: Any = None
@@ -476,8 +475,6 @@ class OpenAIProposer:
     max_retries: int = ER_JUDGE_MAX_RETRIES
 
     def __post_init__(self) -> None:
-        if self.model is None:
-            self.model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
         if self.client is None:
             import openai  # 지연 import -- 키·SDK 없이도 app 임포트가 깨지지 않게.
 
@@ -487,6 +484,7 @@ class OpenAIProposer:
         import openai  # 예외 클래스·매핑용 지연 import.
 
         system, user_text = build_propose_prompt(utterance, now)
+        model = self.model or openai_model("LLM_MODEL_PROPOSE")
         tool_schema = {
             "type": "function",
             "function": {
@@ -499,13 +497,14 @@ class OpenAIProposer:
         response = call_with_error_mapping(
             openai,
             lambda: self.client.chat.completions.create(
-                model=self.model,
+                model=model,
                 messages=[
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_text},
                 ],
                 tools=[tool_schema],
                 tool_choice={"type": "function", "function": {"name": PROPOSAL_TOOL_NAME}},
+                **model_params(model),
             ),
         )
 

@@ -107,7 +107,8 @@ from app.er.judge import (
     select_provider,
 )
 from app.er.types import JudgeUnavailable
-from app.settings import BRIEFING_SUGGESTION_MAX_CHARS, ER_JUDGE_MAX_RETRIES, ER_JUDGE_TIMEOUT, PATTERN_KEY_PREFIX
+from app.llm.models import model_params
+from app.settings import BRIEFING_SUGGESTION_MAX_CHARS, ER_JUDGE_MAX_RETRIES, ER_JUDGE_TIMEOUT, PATTERN_KEY_PREFIX, openai_model
 
 # ---------------------------------------------------------------------------
 # BriefingComposer Protocol
@@ -780,8 +781,6 @@ class OpenAIBriefingComposer:
     max_retries: int = ER_JUDGE_MAX_RETRIES
 
     def __post_init__(self) -> None:
-        if self.model is None:
-            self.model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
         if self.client is None:
             import openai  # 지연 import -- 키·SDK 없이도 app 임포트가 깨지지 않게.
 
@@ -791,6 +790,7 @@ class OpenAIBriefingComposer:
         import openai  # 예외 클래스·매핑용 지연 import.
 
         system, user_text = build_briefing_prompt(briefing_input)
+        model = self.model or openai_model("LLM_MODEL_COMPOSE")
         tool_schema = {
             "type": "function",
             "function": {
@@ -803,13 +803,14 @@ class OpenAIBriefingComposer:
         response = call_with_error_mapping(
             openai,
             lambda: self.client.chat.completions.create(
-                model=self.model,
+                model=model,
                 messages=[
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_text},
                 ],
                 tools=[tool_schema],
                 tool_choice={"type": "function", "function": {"name": BRIEFING_TOOL_NAME}},
+                **model_params(model),
             ),
         )
 
@@ -831,7 +832,7 @@ class OpenAIBriefingComposer:
         usage = getattr(response, "usage", None)
         tokens_in = getattr(usage, "prompt_tokens", 0) if usage is not None else 0
         tokens_out = getattr(usage, "completion_tokens", 0) if usage is not None else 0
-        model_used = getattr(response, "model", self.model)
+        model_used = getattr(response, "model", model)
 
         return _parse_composed(
             raw,

@@ -94,6 +94,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
 from app.er.types import Judgement, JudgeUnavailable, ScoredCandidate
+from app.llm.models import model_params
+from app.settings import openai_model
 
 TOOL_NAME = "report_judgement"
 
@@ -337,8 +339,7 @@ class OpenAIJudge:
     판정을 수행한다(사용자 결정 2026-09-06 -- 공급자 중립). `chat.completions`
     의 function calling 으로 강제 도구 호출을 받는다.
 
-    `model` 기본값은 env `OPENAI_MODEL`(없으면 `gpt-4o-mini`) -- 생성
-    시점에 읽는다. `client` 가 `None` 이면 `openai` 를 지연 import 해
+    `client` 가 `None` 이면 `openai` 를 지연 import 해
     `openai.OpenAI(timeout=timeout, max_retries=max_retries)` 를 만든다 --
     키는 SDK 가 `OPENAI_API_KEY` 를 환경변수에서 읽는다(security.md §1).
     """
@@ -349,8 +350,6 @@ class OpenAIJudge:
     max_retries: int = 1
 
     def __post_init__(self) -> None:
-        if self.model is None:
-            self.model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
         if self.client is None:
             import openai  # 지연 import -- 키·SDK 없이도 app 임포트가 깨지지 않게.
 
@@ -363,6 +362,7 @@ class OpenAIJudge:
 
         system, user_text = build_prompt(mention, utterance, candidates)
         allowed_ids = {c.person_id for c in candidates}
+        model = self.model or openai_model("LLM_MODEL_JUDGE")
 
         tool_schema = {
             "type": "function",
@@ -377,13 +377,14 @@ class OpenAIJudge:
         response = call_with_error_mapping(
             openai,
             lambda: self.client.chat.completions.create(
-                model=self.model,
+                model=model,
                 messages=[
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_text},
                 ],
                 tools=[tool_schema],
                 tool_choice={"type": "function", "function": {"name": TOOL_NAME}},
+                **model_params(model),
             ),
         )
 
@@ -407,7 +408,7 @@ class OpenAIJudge:
         usage = getattr(response, "usage", None)
         tokens_in = getattr(usage, "prompt_tokens", 0) if usage is not None else 0
         tokens_out = getattr(usage, "completion_tokens", 0) if usage is not None else 0
-        model_used = getattr(response, "model", self.model)
+        model_used = getattr(response, "model", model)
 
         return Judgement(
             matched_person_id=judgement.matched_person_id,
@@ -830,7 +831,7 @@ def judge_from_env(env: dict[str, str] | None = None) -> Judge:
     """`select_provider(env)` -> `JUDGES[name]()` 2단계로 판정기를
     고른다(D11, U1 -- `if provider == "anthropic"` 사다리를 등록표
     조회로 대체). 모델은 공급자별 env(`ANTHROPIC_MODEL`/`OPENAI_MODEL`/
-    `GEMINI_MODEL`)를 각 판정기 생성자가 그대로 읽는다(이 함수는 모델
+    `GEMINI_MODEL`)를 각 판정기 클래스가 읽는다(이 함수는 모델
     문자열을 여기서 다시 읽지 않는다 -- 단일 출처는 각 Judge 클래스).
 
     `env` 를 생략하면 `os.environ` 을 읽는다. `.env` 는 읽지 않는다.

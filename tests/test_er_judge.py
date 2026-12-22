@@ -754,16 +754,26 @@ def test_claude_judge_default_model_is_claude_sonnet_5_without_env(monkeypatch):
     assert judge.model == "claude-sonnet-5"
 
 
-def test_openai_judge_default_model_follows_env(monkeypatch):
-    monkeypatch.setenv("OPENAI_MODEL", "gpt-custom-1")
-    judge = OpenAIJudge(client=StubOpenAIClient(_openai_response(1, 0.9)))
-    assert judge.model == "gpt-custom-1"
-
-
-def test_openai_judge_default_model_is_gpt_4o_mini_without_env(monkeypatch):
+def test_openai_judge_reads_openai_model_at_call_time(monkeypatch):
     monkeypatch.delenv("OPENAI_MODEL", raising=False)
-    judge = OpenAIJudge(client=StubOpenAIClient(_openai_response(1, 0.9)))
-    assert judge.model == "gpt-4o-mini"
+    monkeypatch.delenv("LLM_MODEL_JUDGE", raising=False)
+    client = StubOpenAIClient(_openai_response(1, 0.9))
+    judge = OpenAIJudge(client=client)
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-custom-1")
+
+    judge.judge("부장님", "부장님이 회의를 잡으셨다", CANDIDATES)
+
+    assert client.calls[0]["model"] == "gpt-custom-1"
+
+
+def test_openai_judge_default_model_is_gpt_6_luna_without_env(monkeypatch):
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("LLM_MODEL_JUDGE", raising=False)
+    client = StubOpenAIClient(_openai_response(1, 0.9))
+
+    OpenAIJudge(client=client).judge("부장님", "부장님이 회의를 잡으셨다", CANDIDATES)
+
+    assert client.calls[0]["model"] == "gpt-6-luna"
 
 
 # ---------------------------------------------------------------------------

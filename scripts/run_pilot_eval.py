@@ -137,7 +137,7 @@ from app.er.types import (
     Judgement,
     ScoredCandidate,
 )
-from app.settings import ER_WEIGHTS
+from app.settings import ER_WEIGHTS, openai_model
 from app.tools.context import ToolContext
 from app.tools.types import InvalidValue
 from evaluation import calibration as calibration_mod
@@ -246,12 +246,10 @@ OUTPUT_TOKENS_PER_CALL = 80
 #: 둘 필요가 없다. 실제로 없으면 실행이 불가능한 것만 여기 적는다.
 REQUIRED_REAL_ENV: tuple[str, ...] = ("OPENAI_API_KEY",)
 #: 없어도 기본값으로 돌지만 값이 결과에 남는 것(모델명·DB 포트).
-OPTIONAL_REAL_ENV: tuple[str, ...] = ("OPENAI_MODEL", "POSTGRES_PORT")
+OPTIONAL_REAL_ENV: tuple[str, ...] = ("LLM_MODEL_JUDGE", "OPENAI_MODEL", "POSTGRES_PORT")
 
 #: 실 실행에서 임베딩 공급자가 쓰는 모델(D4, `app/embedding.py` 고정값).
 REAL_EMBEDDING_MODEL = "text-embedding-3-small"
-#: `OPENAI_MODEL` 이 없을 때 `OpenAIJudge` 가 쓰는 기본 모델(app/er/judge.py).
-DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 
 #: 스텁 모드에서 `meta` 에 남는 이름(수용 기준 84행 -- 실 실행은 이 문자열이
 #: 아니어야 한다).
@@ -1305,9 +1303,7 @@ def _run_chain(args: argparse.Namespace, scenarios: list[dict[str, Any]]) -> int
         model_configured = f"{STUB_PROVIDER}={STUB_JUDGE_MODEL}"
     else:
         embedding_model = REAL_EMBEDDING_MODEL
-        model_configured = "openai=" + (
-            os.environ.get("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL
-        )
+        model_configured = "openai=" + openai_model("LLM_MODEL_JUDGE")
     run_id = args.run_id or compute_run_id(
         dataset_hash=dataset_hash,
         methods=ALL_METHODS,

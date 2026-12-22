@@ -1,0 +1,255 @@
+from __future__ import annotations
+
+import importlib
+import json
+import typing
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+import httpx
+import openai
+import pytest
+from openai.types.shared import ReasoningEffort
+
+from app.agent.propose import OpenAIProposer
+from app.agent.respond import OpenAIQueryAnswerer
+from app.api.schemas import PersonBasicOut, PersonCardOut
+from app.briefing.compose import OpenAIBriefingComposer
+from app.briefing.types import BriefingInput
+from app.er.judge import OpenAIJudge
+from app.er.types import ScoredCandidate
+from app.memory.extract import ExtractEvent, OpenAIFactExtractor
+from evaluation.resolvers.llm_single import OpenAISingleCaller
+
+NOW = datetime(2026, 12, 22, 12, 0, 0, tzinfo=timezone.utc)
+CODE_DEFAULT = "gpt-6-luna"
+FAKE_KEY = "FAKE-TEST-ONLY-NOT-A-REAL-KEY-4f21"
+
+
+class _Sent(Exception):
+    pass
+
+
+class _RecordingClient:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.chat = self
+        self.completions = self
+
+    def create(self, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        raise _Sent
+
+
+@dataclass(frozen=True)
+class Site:
+    name: str
+    factory: Callable[..., Any]
+    call: Callable[[Any], Any]
+    base_keys: frozenset[str]
+    per_call_env: str | None
+
+
+_APP_BASE = frozenset({"model", "messages", "tools", "tool_choice"})
+
+_CANDIDATE = ScoredCandidate(
+    person_id=1,
+    display_name="김민수",
+    aliases=["팀장"],
+    relation_tag="직장",
+    hierarchy="동",
+    s_emb=0.5,
+    rule_flags={"exact_alias": True},
+    rule_checked=2,
+    rule_passed=2,
+    s_rule=1.0,
+    passed_rules=True,
+)
+
+_CARD = PersonCardOut(
+    person=PersonBasicOut(id=1, display_name="김민수", relation_tag="직장", hierarchy="동"),
+    aliases=["팀장"],
+    last_contact_at=NOW,
+    facts=[],
+    patterns=[],
+    timeline=[],
+    upcoming_schedules=[],
+)
+
+_BRIEFING_INPUT = BriefingInput(schedule_id=1, person_id=1, scheduled_at=NOW, title="저녁 약속")
+
+_EVENT = ExtractEvent(
+    id=1, type="meal", content="팀장과 저녁", raw_utterance="팀장이랑 저녁 먹었어", occurred_at=NOW
+)
+
+SITES = [
+    Site(
+        "judge",
+        OpenAIJudge,
+        lambda c: c.judge("팀장", "팀장이랑 저녁 먹었어", [_CANDIDATE]),
+        _APP_BASE,
+        "LLM_MODEL_JUDGE",
+    ),
+    Site(
+        "propose",
+        OpenAIProposer,
+        lambda c: c.propose("팀장이랑 저녁 먹었어", NOW),
+        _APP_BASE,
+        "LLM_MODEL_PROPOSE",
+    ),
+    Site(
+        "extract",
+        OpenAIFactExtractor,
+        lambda c: c.extract("김민수", [], [_EVENT]),
+        _APP_BASE,
+        "LLM_MODEL_EXTRACT",
+    ),
+    Site(
+        "respond",
+        OpenAIQueryAnswerer,
+        lambda c: c.answer("팀장 요즘 어때?", _CARD, NOW),
+        _APP_BASE,
+        "LLM_MODEL_RESPOND",
+    ),
+    Site(
+        "compose",
+        OpenAIBriefingComposer,
+        lambda c: c.compose(_BRIEFING_INPUT),
+        _APP_BASE,
+        "LLM_MODEL_COMPOSE",
+    ),
+    Site(
+        "eval_single",
+        OpenAISingleCaller,
+        lambda c: c.complete("시스템", "사용자"),
+        _APP_BASE | {"temperature"},
+        None,
+    ),
+]
+SITES_WITH_PER_CALL_ENV = [s for s in SITES if s.per_call_env is not None]
+
+_ALL_MODEL_ENVS = ["OPENAI_MODEL"] + [s.per_call_env for s in SITES_WITH_PER_CALL_ENV]
+
+
+@pytest.fixture(autouse=True)
+def _clean_model_env(monkeypatch):
+    for name in _ALL_MODEL_ENVS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("APP_TIMEZONE", "Asia/Seoul")
+
+
+def _send(site: Site, **factory_kwargs: Any) -> dict[str, Any]:
+    client = _RecordingClient()
+    instance = site.factory(client=client, **factory_kwargs)
+    return _call(site, instance, client)
+
+
+def _call(site: Site, instance: Any, client: _RecordingClient) -> dict[str, Any]:
+    with pytest.raises(_Sent):
+        site.call(instance)
+    assert len(client.calls) == 1
+    return client.calls[0]
+
+
+def _extras(site: Site, sent: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in sent.items() if k not in site.base_keys}
+
+
+_ids = [s.name for s in SITES]
+_per_call_ids = [s.name for s in SITES_WITH_PER_CALL_ENV]
+
+
+@pytest.mark.parametrize("site", SITES, ids=_ids)
+def test_sends_code_default_with_its_table_arguments_when_nothing_is_set(site):
+    sent = _send(site)
+    assert sent["model"] == CODE_DEFAULT
+    assert _extras(site, sent) == {"reasoning_effort": "none"}
+
+
+@pytest.mark.parametrize("site", SITES, ids=_ids)
+def test_empty_openai_model_counts_as_unset(site, monkeypatch):
+    monkeypatch.setenv("OPENAI_MODEL", "")
+    sent = _send(site)
+    assert sent["model"] == CODE_DEFAULT
+
+
+@pytest.mark.parametrize("site", SITES, ids=_ids)
+def test_openai_model_is_read_at_call_time(site, monkeypatch):
+    client = _RecordingClient()
+    instance = site.factory(client=client)
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-custom-1")
+    sent = _call(site, instance, client)
+    assert sent["model"] == "gpt-custom-1"
+
+
+@pytest.mark.parametrize("site", SITES_WITH_PER_CALL_ENV, ids=_per_call_ids)
+def test_per_call_setting_beats_openai_model(site, monkeypatch):
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-4o-mini")
+    monkeypatch.setenv(site.per_call_env, "gpt-6-luna")
+    sent = _send(site)
+    assert sent["model"] == "gpt-6-luna"
+    assert _extras(site, sent) == {"reasoning_effort": "none"}
+
+
+@pytest.mark.parametrize("site", SITES_WITH_PER_CALL_ENV, ids=_per_call_ids)
+def test_empty_per_call_setting_counts_as_unset(site, monkeypatch):
+    monkeypatch.setenv(site.per_call_env, "")
+    sent = _send(site)
+    assert sent["model"] == CODE_DEFAULT
+
+
+@pytest.mark.parametrize("model", ["gpt-4o-mini", "gpt-custom-1"])
+@pytest.mark.parametrize("site", SITES, ids=_ids)
+def test_model_without_table_arguments_gets_nothing_extra(site, model, monkeypatch):
+    monkeypatch.setenv("OPENAI_MODEL", model)
+    sent = _send(site)
+    assert sent["model"] == model
+    assert _extras(site, sent) == {}
+
+
+@pytest.mark.parametrize("site", SITES, ids=_ids)
+def test_explicit_model_argument_also_gets_table_arguments(site):
+    sent = _send(site, model="gpt-6-luna")
+    assert sent["model"] == "gpt-6-luna"
+    assert _extras(site, sent) == {"reasoning_effort": "none"}
+
+
+def _model_table() -> dict[str, dict[str, Any]]:
+    return importlib.import_module("app.llm.models").MODEL_PARAMS
+
+
+def test_every_table_row_is_accepted_by_the_installed_openai_sdk():
+    table = _model_table()
+    assert table, "표가 비어 있다"
+    allowed_efforts = set(typing.get_args(typing.get_args(ReasoningEffort)[0]))
+
+    for model, params in table.items():
+        bodies: list[dict[str, Any]] = []
+
+        def handler(
+            request: httpx.Request,
+            bodies: list[dict[str, Any]] = bodies,
+            model: str = model,
+        ) -> httpx.Response:
+            bodies.append(json.loads(request.content))
+            return httpx.Response(
+                200,
+                json={"id": "x", "object": "chat.completion", "created": 0, "model": model, "choices": []},
+            )
+
+        client = openai.OpenAI(
+            api_key=FAKE_KEY,
+            max_retries=0,
+            http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+        )
+        client.chat.completions.create(
+            model=model, messages=[{"role": "user", "content": "x"}], **params
+        )
+
+        expected = {k: v for k, v in params.items() if k != "extra_body"}
+        expected.update(params.get("extra_body", {}))
+        body = bodies[0]
+        assert {k: body.get(k) for k in expected} == expected, model
+        if "reasoning_effort" in params:
+            assert params["reasoning_effort"] in allowed_efforts, model

@@ -91,7 +91,8 @@ from app.er.judge import (
 )
 from app.er.types import JudgeUnavailable
 from app.memory.types import FACT_KEY_DESCRIPTIONS, FACT_KEYS, ExtractedFact, Extraction, RejectedFact
-from app.settings import ER_JUDGE_MAX_RETRIES, ER_JUDGE_TIMEOUT, MEMORY_MAX_FACTS, PATTERN_KEY_PREFIX
+from app.llm.models import model_params
+from app.settings import ER_JUDGE_MAX_RETRIES, ER_JUDGE_TIMEOUT, MEMORY_MAX_FACTS, PATTERN_KEY_PREFIX, openai_model
 
 # ---------------------------------------------------------------------------
 # 입력 타입 (이 단위가 정한 것 1 -- 모듈 docstring 참고)
@@ -463,8 +464,6 @@ class OpenAIFactExtractor:
     max_retries: int = ER_JUDGE_MAX_RETRIES
 
     def __post_init__(self) -> None:
-        if self.model is None:
-            self.model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
         if self.client is None:
             import openai  # 지연 import -- 키·SDK 없이도 app 임포트가 깨지지 않게.
 
@@ -479,6 +478,7 @@ class OpenAIFactExtractor:
         import openai  # 예외 클래스·매핑용 지연 import.
 
         system, user_text = build_extract_prompt(person, existing_facts, events)
+        model = self.model or openai_model("LLM_MODEL_EXTRACT")
         tool_schema = {
             "type": "function",
             "function": {
@@ -491,13 +491,14 @@ class OpenAIFactExtractor:
         response = call_with_error_mapping(
             openai,
             lambda: self.client.chat.completions.create(
-                model=self.model,
+                model=model,
                 messages=[
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_text},
                 ],
                 tools=[tool_schema],
                 tool_choice={"type": "function", "function": {"name": FACTS_TOOL_NAME}},
+                **model_params(model),
             ),
         )
 
@@ -521,7 +522,7 @@ class OpenAIFactExtractor:
         usage = getattr(response, "usage", None)
         tokens_in = getattr(usage, "prompt_tokens", 0) if usage is not None else 0
         tokens_out = getattr(usage, "completion_tokens", 0) if usage is not None else 0
-        model_used = getattr(response, "model", self.model)
+        model_used = getattr(response, "model", model)
 
         return Extraction(
             facts=extraction.facts,

@@ -173,6 +173,8 @@ LLM_PROVIDER = "openai"
 #: 같은 목록 리터럴을 다시 쓰지 않는다(R-4 단일 출처).
 LLM_PROVIDERS_ENABLED_DEFAULT = "anthropic,openai,gemini"
 
+OPENAI_DEFAULT_MODEL = "gpt-6-luna"
+
 #: 임계치 비교 허용오차의 단일 출처(F-7fe239). `app/er/confidence.py` 의
 #: `ge_with_tolerance()` 하나만 이 상수를 쓴다 -- `round()` 기반 비교는
 #: 쓰지 않는다(경계 폭이 넓어 `T_merge` 미만 confidence 를 merge 로
@@ -479,6 +481,17 @@ def er_config(env: dict[str, str] | None = None) -> "ERConfig":
         judge_max_retries=ER_JUDGE_MAX_RETRIES,
         penalized_merge_policy=penalized_merge_policy,
     )
+
+
+def openai_model(per_call_env: str | None = None, env: dict[str, str] | None = None) -> str:
+    if env is None:
+        env = dict(os.environ)
+    names = [per_call_env, "OPENAI_MODEL"] if per_call_env else ["OPENAI_MODEL"]
+    for name in names:
+        value = env.get(name)
+        if value:
+            return value
+    return OPENAI_DEFAULT_MODEL
 
 
 def user_timezone(env: dict[str, str] | None = None) -> ZoneInfo:

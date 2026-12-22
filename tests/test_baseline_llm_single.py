@@ -335,27 +335,33 @@ def test_openai_request_forces_tool_choice_temperature_zero_and_model_from_env(
         assert person.display_name in body
 
 
-@pytest.mark.parametrize(
-    ("env_name", "value", "factory"),
-    [
-        ("ANTHROPIC_MODEL", "claude-x", ClaudeSingleCaller),
-        ("OPENAI_MODEL", "gpt-x", OpenAISingleCaller),
-    ],
-)
-def test_caller_model_defaults_follow_env(monkeypatch, env_name, value, factory) -> None:
-    monkeypatch.setenv(env_name, value)
-    caller = factory(client=object())
-    assert caller.model == value
+def test_claude_caller_model_defaults_follow_env(monkeypatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-x")
+    assert ClaudeSingleCaller(client=object()).model == "claude-x"
 
 
-@pytest.mark.parametrize(
-    ("factory", "default"),
-    [(ClaudeSingleCaller, "claude-sonnet-5"), (OpenAISingleCaller, "gpt-4o-mini")],
-)
-def test_caller_model_defaults_without_env(monkeypatch, factory, default) -> None:
+def test_claude_caller_model_defaults_without_env(monkeypatch) -> None:
     monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+    assert ClaudeSingleCaller(client=object()).model == "claude-sonnet-5"
+
+
+def test_openai_caller_reads_openai_model_at_call_time(monkeypatch) -> None:
     monkeypatch.delenv("OPENAI_MODEL", raising=False)
-    assert factory(client=object()).model == default
+    caller, client = _openai_caller(_payload())
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-x")
+
+    caller.complete("시스템", "사용자")
+
+    assert client.calls[0]["model"] == "gpt-x"
+
+
+def test_openai_caller_model_default_without_env(monkeypatch) -> None:
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    caller, client = _openai_caller(_payload())
+
+    caller.complete("시스템", "사용자")
+
+    assert client.calls[0]["model"] == "gpt-6-luna"
 
 
 def test_schema_matches_decision_I_shape() -> None:

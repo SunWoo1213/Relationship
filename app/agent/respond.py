@@ -60,12 +60,14 @@ from app.er.judge import (
     select_provider,
 )
 from app.er.types import JudgeUnavailable
+from app.llm.models import model_params
 from app.settings import (
     ER_JUDGE_MAX_RETRIES,
     ER_JUDGE_TIMEOUT,
     QUERY_ANSWER_MAX_CHARS,
     QUERY_ANSWER_MAX_LINES,
     QUERY_TIMELINE_LIMIT,
+    openai_model,
     user_timezone,
 )
 from app.tools.types import PendingQuestionOut
@@ -401,8 +403,6 @@ class OpenAIQueryAnswerer:
     max_retries: int = ER_JUDGE_MAX_RETRIES
 
     def __post_init__(self) -> None:
-        if self.model is None:
-            self.model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
         if self.client is None:
             import openai  # 지연 import
 
@@ -412,6 +412,7 @@ class OpenAIQueryAnswerer:
         import openai  # 예외 클래스·매핑용 지연 import
 
         system, user_text = build_query_answer_prompt(question, evidence, now)
+        model = self.model or openai_model("LLM_MODEL_RESPOND")
         tool_schema = {
             "type": "function",
             "function": {
@@ -423,13 +424,14 @@ class OpenAIQueryAnswerer:
         response = call_with_error_mapping(
             openai,
             lambda: self.client.chat.completions.create(
-                model=self.model,
+                model=model,
                 messages=[
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_text},
                 ],
                 tools=[tool_schema],
                 tool_choice={"type": "function", "function": {"name": QUERY_ANSWER_TOOL_NAME}},
+                **model_params(model),
             ),
         )
 
@@ -451,7 +453,7 @@ class OpenAIQueryAnswerer:
             tokens_in=getattr(usage, "prompt_tokens", 0) if usage is not None else 0,
             tokens_out=getattr(usage, "completion_tokens", 0) if usage is not None else 0,
             provider="openai",
-            model=getattr(response, "model", self.model),
+            model=getattr(response, "model", model),
         )
 
 
