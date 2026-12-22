@@ -79,7 +79,8 @@ from __future__ import annotations
 import inspect
 import json
 import os
-from dataclasses import dataclass, field
+import time
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone, tzinfo
 from typing import Any, Callable, Protocol
 
@@ -94,6 +95,7 @@ from app.er.judge import (
 )
 from app.er.types import JudgeUnavailable
 from app.memory import FACT_KEY_DESCRIPTIONS, FACT_KEYS
+from app.llm.call import LlmCall, elapsed_ms_since
 from app.llm.models import model_params
 from app.settings import ER_JUDGE_MAX_RETRIES, ER_JUDGE_TIMEOUT, openai_model
 
@@ -494,6 +496,7 @@ class OpenAIProposer:
             },
         }
 
+        started = time.monotonic()
         response = call_with_error_mapping(
             openai,
             lambda: self.client.chat.completions.create(
@@ -507,6 +510,7 @@ class OpenAIProposer:
                 **model_params(model),
             ),
         )
+        llm_call = LlmCall(requested_model=model, elapsed_ms=elapsed_ms_since(started))
 
         tool_calls = None
         choices = getattr(response, "choices", None) or []
@@ -523,7 +527,11 @@ class OpenAIProposer:
         except (TypeError, ValueError) as exc:
             raise JudgeUnavailable("schema") from exc
 
-        return validate_proposal(raw, tz=_tz_from_now(now))
+        return replace(
+            validate_proposal(raw, tz=_tz_from_now(now)),
+            model=getattr(response, "model", model),
+            llm_call=llm_call,
+        )
 
 
 @dataclass

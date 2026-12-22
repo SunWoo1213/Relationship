@@ -90,6 +90,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
@@ -107,6 +108,7 @@ from app.er.judge import (
     select_provider,
 )
 from app.er.types import JudgeUnavailable
+from app.llm.call import LlmCall, elapsed_ms_since
 from app.llm.models import model_params
 from app.settings import BRIEFING_SUGGESTION_MAX_CHARS, ER_JUDGE_MAX_RETRIES, ER_JUDGE_TIMEOUT, PATTERN_KEY_PREFIX, openai_model
 
@@ -316,6 +318,7 @@ def _parse_composed(
     tokens_out: int = 0,
     provider: str | None = None,
     model: str | None = None,
+    llm_call: LlmCall | None = None,
 ) -> ComposedBriefing:
     """구조화 출력(이미 dict)을 **타입만** 검증해 `ComposedBriefing` 으로
     바꾼다. 실패하면 `JudgeUnavailable("schema")`(새 오류 클래스 없음,
@@ -361,6 +364,7 @@ def _parse_composed(
         tokens_out=tokens_out,
         provider=provider,
         model=model,
+        llm_call=llm_call,
     )
 
 
@@ -650,6 +654,7 @@ def validate_briefing(
         tokens_out=raw.tokens_out,
         provider=raw.provider,
         model=raw.model,
+        llm_call=raw.llm_call,
     )
     return composed, rejected
 
@@ -800,6 +805,7 @@ class OpenAIBriefingComposer:
             },
         }
 
+        started = time.monotonic()
         response = call_with_error_mapping(
             openai,
             lambda: self.client.chat.completions.create(
@@ -813,6 +819,7 @@ class OpenAIBriefingComposer:
                 **model_params(model),
             ),
         )
+        llm_call = LlmCall(requested_model=model, elapsed_ms=elapsed_ms_since(started))
 
         tool_calls = None
         choices = getattr(response, "choices", None) or []
@@ -840,6 +847,7 @@ class OpenAIBriefingComposer:
             tokens_out=tokens_out,
             provider="openai",
             model=model_used,
+            llm_call=llm_call,
         )
 
 

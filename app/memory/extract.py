@@ -78,6 +78,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -91,6 +92,7 @@ from app.er.judge import (
 )
 from app.er.types import JudgeUnavailable
 from app.memory.types import FACT_KEY_DESCRIPTIONS, FACT_KEYS, ExtractedFact, Extraction, RejectedFact
+from app.llm.call import LlmCall, elapsed_ms_since
 from app.llm.models import model_params
 from app.settings import ER_JUDGE_MAX_RETRIES, ER_JUDGE_TIMEOUT, MEMORY_MAX_FACTS, PATTERN_KEY_PREFIX, openai_model
 
@@ -488,6 +490,7 @@ class OpenAIFactExtractor:
             },
         }
 
+        started = time.monotonic()
         response = call_with_error_mapping(
             openai,
             lambda: self.client.chat.completions.create(
@@ -501,6 +504,7 @@ class OpenAIFactExtractor:
                 **model_params(model),
             ),
         )
+        llm_call = LlmCall(requested_model=model, elapsed_ms=elapsed_ms_since(started))
 
         tool_calls = None
         choices = getattr(response, "choices", None) or []
@@ -530,6 +534,7 @@ class OpenAIFactExtractor:
             tokens_out=tokens_out,
             provider="openai",
             model=model_used,
+            llm_call=llm_call,
         )
 
 

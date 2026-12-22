@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable, Protocol
@@ -60,6 +61,7 @@ from app.er.judge import (
     select_provider,
 )
 from app.er.types import JudgeUnavailable
+from app.llm.call import LlmCall, elapsed_ms_since
 from app.llm.models import model_params
 from app.settings import (
     ER_JUDGE_MAX_RETRIES,
@@ -187,6 +189,7 @@ class QueryAnswer:
     tokens_out: int = 0
     provider: str = ""
     model: str | None = None
+    llm_call: LlmCall | None = None
 
     def trace_tokens(self) -> tuple[int, int]:
         """`ComposedBriefing.trace_tokens()` 와 같은 반환 모양 -- trace 의
@@ -325,14 +328,27 @@ def no_mention_reply() -> str:
 # ---------------------------------------------------------------------------
 
 
-def _parse_answer(raw: Any, *, tokens_in: int, tokens_out: int, provider: str, model: str | None) -> QueryAnswer:
+def _parse_answer(
+    raw: Any,
+    *,
+    tokens_in: int,
+    tokens_out: int,
+    provider: str,
+    model: str | None,
+    llm_call: LlmCall | None = None,
+) -> QueryAnswer:
     """구조 파싱 -- `answer` 가 문자열이 아니면 스키마 위반이다."""
 
     answer = raw.get("answer") if isinstance(raw, dict) else None
     if not isinstance(answer, str):
         raise JudgeUnavailable("schema")
     return QueryAnswer(
-        text=answer, tokens_in=tokens_in, tokens_out=tokens_out, provider=provider, model=model
+        text=answer,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        provider=provider,
+        model=model,
+        llm_call=llm_call,
     )
 
 
@@ -421,6 +437,7 @@ class OpenAIQueryAnswerer:
                 "parameters": QUERY_ANSWER_SCHEMA,
             },
         }
+        started = time.monotonic()
         response = call_with_error_mapping(
             openai,
             lambda: self.client.chat.completions.create(
@@ -434,6 +451,7 @@ class OpenAIQueryAnswerer:
                 **model_params(model),
             ),
         )
+        llm_call = LlmCall(requested_model=model, elapsed_ms=elapsed_ms_since(started))
 
         tool_calls = None
         choices = getattr(response, "choices", None) or []
@@ -454,6 +472,7 @@ class OpenAIQueryAnswerer:
             tokens_out=getattr(usage, "completion_tokens", 0) if usage is not None else 0,
             provider="openai",
             model=getattr(response, "model", model),
+            llm_call=llm_call,
         )
 
 

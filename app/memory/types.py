@@ -44,6 +44,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from app.llm.call import LlmCall
+
 # ---------------------------------------------------------------------------
 # 패턴 감지 결과 (U2 `detect_patterns()` 가 반환. 로직은 아직 없음)
 # ---------------------------------------------------------------------------
@@ -146,6 +148,7 @@ class Extraction:
     tokens_out: int = 0
     provider: str | None = None
     model: str | None = None
+    llm_call: LlmCall | None = None
 
 
 # ---------------------------------------------------------------------------

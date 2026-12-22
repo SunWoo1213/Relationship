@@ -35,6 +35,7 @@ from datetime import datetime
 from typing import Any
 
 from app.db.models import EVENT_TYPES, QUESTION_KINDS, RELATION_TAGS
+from app.llm.call import LlmCall
 from app.tools.types import InvalidValue, PendingQuestionOut
 
 # ---------------------------------------------------------------------------
@@ -183,6 +184,8 @@ class Proposal:
     tool_calls: list[ToolCallProposal] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
     intent: str = INTENT_RECORD
+    model: str | None = None
+    llm_call: LlmCall | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {

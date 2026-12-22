@@ -59,6 +59,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
 
+from app.llm.call import LlmCall
+
 # ---------------------------------------------------------------------------
 # 브리핑 입력 (U3 `build_briefing_input()` 이 반환. 로직은 아직 없음)
 # ---------------------------------------------------------------------------
@@ -143,6 +145,7 @@ class ComposedBriefing:
     tokens_out: int = 0
     provider: str | None = None
     model: str | None = None
+    llm_call: LlmCall | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """결정 D 스키마 3 키 그대로(`tokens_in`/`tokens_out`/`provider`/
