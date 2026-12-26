@@ -16,9 +16,9 @@ Refs: FIX-037 P5-loop P5b-query-turn D16 S3.4 원칙7 원칙8
 같은 증거 파일 -> 같은 수치(원칙8). 비밀번호·쿠키는 출력하지 않는다.
 
 실행(저장소 루트에서):
-    .venv/bin/python evaluation/recognition/probe.py run --label before --part recognition --secrets-dir <스크래치>
-    .venv/bin/python evaluation/recognition/probe.py run --label before --part answer --secrets-dir <스크래치>
-    .venv/bin/python evaluation/recognition/probe.py summarize <증거파일> [<증거파일> ...]
+    .venv/bin/python -m evaluation.recognition.probe run --label before --part recognition --secrets-dir <스크래치>
+    .venv/bin/python -m evaluation.recognition.probe run --label before --part answer --secrets-dir <스크래치>
+    .venv/bin/python -m evaluation.recognition.probe summarize <증거파일> [<증거파일> ...]
 
 DB 읽기는 `docker exec <컨테이너> psql`(읽기 전용 SELECT 1개)로 한다 -- 서버의 비밀이
 필요 없다. 배포 서버는 부르지 않는다(`--base` 기본값은 로컬).
@@ -39,6 +39,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+
+from app.llm.models import base_model_name
 
 HERE = Path(__file__).resolve().parent
 HELDOUT = HERE / "heldout.jsonl"
@@ -62,6 +64,10 @@ LOCAL_BASE = "http://localhost:8000"
 #: 프로브가 부를 수 있는 호스트(정확 일치). 배포 서버는 부르지 않는다.
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})
 DB_CONTAINER = "capstone2-postgres-1"
+
+
+class ProbeError(Exception):
+    pass
 
 
 # ---------------------------------------------------------------------------
@@ -152,6 +158,21 @@ def proposals_of(extract_out: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
+def require_requested_model(traces: dict[int, dict[str, Any]]) -> None:
+    for t in traces.values():
+        output = t.get("output")
+        llm = output.get("llm") if isinstance(output, dict) else None
+        if not isinstance(llm, dict):
+            continue
+        model, requested = llm.get("model"), llm.get("requested_model")
+        other_model = bool(model and requested) and base_model_name(model) != base_model_name(requested)
+        if other_model or llm.get("fallback_used"):
+            raise ProbeError(
+                f"trace {t.get('id')} ({t.get('step')}) answered by {model} but requested {requested}"
+                f" (fallback_used={llm.get('fallback_used')}) -- D21 결정 13: 평가 수치는 요청한 모델 하나의 것이어야 한다"
+            )
+
+
 def chat_turn(c: httpx.Client, utterance: str, container: str) -> dict[str, Any]:
     r = c.post("/chat", json={"utterance": utterance})
     rec: dict[str, Any] = {"status": r.status_code}
@@ -160,6 +181,7 @@ def chat_turn(c: httpx.Client, utterance: str, container: str) -> dict[str, Any]
         return rec
     d = r.json()
     traces = read_traces(d.get("trace_ids") or [], container)
+    require_requested_model(traces)
     by_step: dict[str, dict[str, Any]] = {}
     for t in traces.values():
         by_step.setdefault(t["step"], t)
