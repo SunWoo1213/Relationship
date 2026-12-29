@@ -225,6 +225,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run lint
       - run: npm test -- --run
       - run: npm run build
       # E2E 는 ubuntu 만 (결정 B (i)) -- 브라우저 내려받기·실행 비용이 Windows 에서 크고 E2E 는 OS 차이가 작다.
