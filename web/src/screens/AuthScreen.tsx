@@ -2,12 +2,13 @@
 // 이 파일이 만드는 문장은 아래 AUTH_NOTICE 의 폼 안내·오류 안내와 라벨뿐이다(서버 문자열은 쓰지 않는다).
 // 비밀번호는 입력 상태로만 들고 있다가 요청 본문으로만 보낸다 — localStorage·로그·콘솔에 남기지 않는다.
 import { useRef, useState, type FormEvent } from 'react'
+import { CheckIcon } from 'lucide-react'
 import { ApiError, checkAvailability, login, signup } from '@/api/client'
 import type { AvailabilityStatus } from '@/api/types'
 import { useAuth } from '@/auth'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { PRIVACY_NOTICE } from '@/lib/privacyNotice'
-import { cn } from '@/lib/utils'
 
 /** 프론트가 만드는 고정 문구. 규칙 숫자는 P9b 결정 A(아이디)·B(비밀번호)와 같다. */
 export const AUTH_NOTICE = {
@@ -57,11 +58,6 @@ export function authFailureNotice(error: unknown): string {
   }
   return AUTH_NOTICE.failed
 }
-
-const INPUT_CLASS = cn(
-  'h-9 w-full rounded-md border bg-background px-3 text-sm outline-none',
-  'focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50',
-)
 
 export default function AuthScreen() {
   const { signedIn } = useAuth()
@@ -189,7 +185,7 @@ export default function AuthScreen() {
         <form id="auth-form" onSubmit={(e) => void onSubmit(e)} className="flex flex-col gap-4">
           <label className="flex flex-col gap-1.5 text-sm">
             {AUTH_NOTICE.username}
-            <input
+            <Input
               type="text"
               name="username"
               autoComplete="username"
@@ -199,48 +195,44 @@ export default function AuthScreen() {
               required
               value={username}
               onChange={(e) => onChangeField('username', e.target.value)}
-              className={INPUT_CLASS}
             />
           </label>
           {isSignup && renderCheck('username')}
           {isSignup && (
             <label className="flex flex-col gap-1.5 text-sm">
               {AUTH_NOTICE.nickname}
-              <input
+              <Input
                 type="text"
                 name="nickname"
                 autoComplete="nickname"
                 required
                 value={nickname}
                 onChange={(e) => onChangeField('nickname', e.target.value)}
-                className={INPUT_CLASS}
               />
             </label>
           )}
           {isSignup && renderCheck('nickname')}
           <label className="flex flex-col gap-1.5 text-sm">
             {AUTH_NOTICE.password}
-            <input
+            <Input
               type="password"
               name="password"
               autoComplete={isSignup ? 'new-password' : 'current-password'}
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className={INPUT_CLASS}
             />
           </label>
           {isSignup && (
             <label className="flex flex-col gap-1.5 text-sm">
               {AUTH_NOTICE.confirm}
-              <input
+              <Input
                 type="password"
                 name="password_confirm"
                 autoComplete="new-password"
                 required
                 value={confirm}
                 onChange={(e) => setConfirm(e.target.value)}
-                className={INPUT_CLASS}
               />
             </label>
           )}
@@ -253,8 +245,18 @@ export default function AuthScreen() {
               <p data-testid="privacy-notice" className="text-sm text-muted-foreground">
                 {PRIVACY_NOTICE.paragraph}
               </p>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" name="privacy_notice" aria-required="true" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
+                <span className="relative inline-flex size-6 shrink-0">
+                  <input
+                    type="checkbox"
+                    name="privacy_notice"
+                    aria-required="true"
+                    checked={agreed}
+                    onChange={(e) => setAgreed(e.target.checked)}
+                    className="peer size-6 cursor-pointer appearance-none rounded-md border-2 border-input bg-white checked:border-primary checked:bg-primary"
+                  />
+                  <CheckIcon aria-hidden="true" className="pointer-events-none absolute inset-0 m-auto size-4 text-primary-foreground opacity-0 peer-checked:opacity-100" />
+                </span>
                 {PRIVACY_NOTICE.checkLabel}
               </label>
             </div>

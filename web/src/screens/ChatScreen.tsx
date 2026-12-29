@@ -298,7 +298,7 @@ export default function ChatScreen() {
         ref={listRef}
         role={historyLoaded ? 'log' : undefined}
         aria-label={historyLoaded ? '대화' : undefined}
-        className="min-h-0 flex-1 space-y-4 overflow-y-auto pb-4"
+        className="-mx-1.5 min-h-0 flex-1 space-y-4 overflow-y-auto px-1.5 pb-4"
         data-testid="message-list"
       >
         {messages.length === 0 && waiting === 0 && (
@@ -318,7 +318,7 @@ export default function ChatScreen() {
             <div key={m.key} data-role="bot" className="max-w-[90%]">
               <p className="whitespace-pre-wrap">{m.text}</p>
               {m.link && (
-                <a href={HREF.persons} className="mt-1 inline-block text-sm text-primary underline">
+                <a href={HREF.persons} className="inline-flex min-h-11 items-center text-sm text-primary underline">
                   {NOTICE.personsLink}
                 </a>
               )}
@@ -337,7 +337,7 @@ export default function ChatScreen() {
             {notice}
           </p>
         )}
-        <div className="flex items-end gap-2 rounded-2xl border bg-card p-2">
+        <div className="flex items-end gap-2 rounded-2xl border border-input bg-card p-1.5 focus-within:outline-3 focus-within:outline-offset-2 focus-within:outline-ring focus-within:outline-solid">
           <textarea
             ref={inputRef}
             value={draft}
@@ -351,7 +351,7 @@ export default function ChatScreen() {
             }}
             onKeyDown={onKeyDown}
             className={cn(
-              'max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 outline-none',
+              'max-h-40 min-h-11 flex-1 resize-none bg-transparent px-2 py-2 outline-none',
               'placeholder:text-muted-foreground',
             )}
           />

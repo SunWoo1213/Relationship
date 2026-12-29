@@ -9,7 +9,6 @@ interface Pair {
   fg: string
   bg: string
   min: 4.5 | 3
-  failsToday?: true
 }
 
 const TEXT = 4.5
@@ -35,10 +34,10 @@ const PAIRS: readonly Pair[] = [
   { use: 'error line in notice panel', fg: 'destructive', bg: 'card', min: TEXT },
   { use: 'logout error in sidebar', fg: 'destructive', bg: 'sidebar', min: TEXT },
   { use: 'repeated-pattern icon and rule', fg: 'warning', bg: 'card', min: NON_TEXT },
-  { use: 'auth and chat input boundary today', fg: 'border', bg: 'background', min: NON_TEXT, failsToday: true },
-  { use: 'input boundary on page', fg: 'input', bg: 'background', min: NON_TEXT },
-  { use: 'input boundary on card', fg: 'input', bg: 'card', min: NON_TEXT },
-  { use: 'input boundary on white field', fg: 'input', bg: '#ffffff', min: NON_TEXT },
+  { use: 'outline button and choice chip edge on page', fg: 'input', bg: 'background', min: NON_TEXT },
+  { use: 'chat input box edge on card-coloured box', fg: 'input', bg: 'card', min: NON_TEXT },
+  { use: 'text field and checkbox edge on white field', fg: 'input', bg: '#ffffff', min: NON_TEXT },
+  { use: 'disabled primary button label', fg: 'disabled-foreground', bg: 'disabled', min: TEXT },
   { use: 'solid focus outline on page', fg: 'ring', bg: 'background', min: NON_TEXT },
   { use: 'solid focus outline on card', fg: 'ring', bg: 'card', min: NON_TEXT },
 ]
@@ -139,8 +138,7 @@ describe('WCAG 2.x contrast of the colour-token pairs the app renders (tokens.cs
   for (const pair of PAIRS) {
     const ratio = contrast(resolve(pair.fg), resolve(pair.bg))
     const name = `${pair.use}: ${label(pair.fg)} on ${label(pair.bg)} is ${ratio.toFixed(2)}:1, needs ${pair.min}:1`
-    const run = pair.failsToday ? it.fails : it
-    run(name, () => {
+    it(name, () => {
       expect(ratio, name).toBeGreaterThanOrEqual(pair.min)
     })
   }

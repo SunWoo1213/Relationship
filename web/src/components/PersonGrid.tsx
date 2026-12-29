@@ -2,6 +2,7 @@
 // 순서는 서버가 준 그대로, 검색은 거르기만 한다(재정렬·하이라이트·서버 문자열 가공 없음, 원칙7).
 import { useState } from 'react'
 import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import { PERSON_LIST_NOTICE } from '@/components/PersonList'
 import { usePersons } from '@/components/PersonsProvider'
 import { formatDate } from '@/lib/format'
@@ -44,14 +45,13 @@ export default function PersonGrid() {
 
   return (
     <div className="flex flex-col gap-4">
-      <input
+      <Input
         type="search"
         data-testid="person-search"
         aria-label={PERSON_LIST_NOTICE.searchLabel}
         placeholder={PERSON_LIST_NOTICE.searchPlaceholder}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
       />
       {visible.length === 0 ? (
         <p data-testid="person-grid-empty" className="px-3 py-2 text-sm text-muted-foreground">
@@ -67,7 +67,7 @@ export default function PersonGrid() {
                 href={`${HREF.persons}/${p.id}`}
                 data-testid="person-tile"
                 data-person-id={p.id}
-                className="block rounded-xl focus-visible:outline-2 focus-visible:outline-ring"
+                className="block rounded-3xl"
               >
                 <Card size="sm" className="h-full hover:bg-accent">
                   <div className="flex flex-col gap-1 px-(--card-spacing)">

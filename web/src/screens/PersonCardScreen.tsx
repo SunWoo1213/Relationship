@@ -124,7 +124,7 @@ function TimelineItem({ event }: { event: TimelineEventOut }) {
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label={open ? CARD_NOTICE.hideRaw : CARD_NOTICE.showRaw}
               onClick={toggle}
             >
@@ -157,7 +157,7 @@ function SourcesToggle({
   return (
     <Collapsible open={open} className="mt-1">
       <CollapsibleTrigger asChild>
-        <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={toggle}>
+        <Button type="button" variant="link" size="sm" className="px-0" onClick={toggle}>
           {open ? CARD_NOTICE.hideSources : CARD_NOTICE.showSources}
         </Button>
       </CollapsibleTrigger>
@@ -240,7 +240,7 @@ function CardView({ personId }: { personId: number }) {
     return (
       <div>
         <p role="alert">{error === 'not_found' ? CARD_NOTICE.notFound : CARD_NOTICE.loadFailed}</p>
-        <a href={HREF.persons} className="mt-2 inline-block text-primary underline">
+        <a href={HREF.persons} className="mt-2 inline-flex min-h-11 items-center text-primary underline">
           {CARD_NOTICE.backToList}
         </a>
       </div>

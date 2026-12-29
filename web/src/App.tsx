@@ -1,7 +1,6 @@
 import { AuthProvider, useAuth } from '@/auth'
 import AppShell, { OpenBriefingListener } from '@/components/AppShell'
 import { Button } from '@/components/ui/button'
-import { Toaster } from '@/components/ui/sonner'
 import { useRoute } from '@/routes'
 import AuthScreen from '@/screens/AuthScreen'
 import BriefingScreen from '@/screens/BriefingScreen'
@@ -26,7 +25,6 @@ function SignedInApp() {
       {route.name === 'persons' && <PersonCardScreen personId={route.personId} />}
       {route.name === 'briefings' && <BriefingScreen />}
       {route.name === 'connect' && <ConnectScreen />}
-      <Toaster />
     </AppShell>
   )
 }

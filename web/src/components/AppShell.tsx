@@ -57,7 +57,7 @@ function AccountRow() {
           type="button"
           onClick={() => void onLogout()}
           disabled={busy}
-          className="shrink-0 text-muted-foreground underline-offset-4 hover:underline disabled:opacity-50"
+          className="inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-muted-foreground underline-offset-4 hover:underline disabled:opacity-50"
         >
           {ACCOUNT_NOTICE.logout}
         </button>
@@ -81,7 +81,7 @@ function SidebarContent({ route, onNavigate }: { route: Route; onNavigate: () =>
               href={item.href}
               onClick={onNavigate}
               aria-current={route.name === item.key ? 'page' : undefined}
-              className="block rounded-md px-3 py-2 text-body hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium"
+              className="flex min-h-11 items-center rounded-md px-3 py-2 text-body hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium"
             >
               {item.label}
             </a>
@@ -89,7 +89,7 @@ function SidebarContent({ route, onNavigate }: { route: Route; onNavigate: () =>
         ))}
       </ul>
       {/* 최근 접촉 인물 앞 5명 + "전체 보기 →"(#/persons). 서버 순서 그대로 (D15 결정 4, 새 API·새 라우트 없음). */}
-      <div aria-label="인물 목록" data-testid="sidebar-persons" className="min-h-0 flex-1 overflow-y-auto">
+      <div aria-label="인물 목록" data-testid="sidebar-persons" className="-m-1.5 min-h-0 flex-1 overflow-y-auto p-1.5">
         <PersonList onNavigate={onNavigate} limit={SIDEBAR_RECENT_LIMIT} />
       </div>
       {/* "AI 연결" 진입점 (CR-008) — <a> 가 아니라 버튼이고 sidebar-account 블록 밖이다(nav 링크 목록·계정 줄 단언 보존). */}
@@ -100,7 +100,7 @@ function SidebarContent({ route, onNavigate }: { route: Route; onNavigate: () =>
           window.location.hash = HREF.connect
           onNavigate()
         }}
-        className="rounded-md px-3 py-2 text-left text-body hover:bg-sidebar-accent"
+        className="min-h-11 rounded-md px-3 py-2 text-left text-body hover:bg-sidebar-accent"
       >
         {CONNECT_NOTICE.entry}
       </button>
@@ -177,10 +177,10 @@ function WorkerMessages() {
     >
       <span>{BANNER_NOTICE.text}</span>
       <span className="flex items-center gap-3">
-        <a href={briefingHref(banner.scheduleId)} onClick={() => setBanner(null)} className="font-medium underline">
+        <a href={briefingHref(banner.scheduleId)} onClick={() => setBanner(null)} className="inline-flex min-h-11 items-center font-medium underline">
           {BANNER_NOTICE.open}
         </a>
-        <button type="button" onClick={() => setBanner(null)} className="text-muted-foreground">
+        <button type="button" onClick={() => setBanner(null)} className="min-h-11 min-w-11 text-muted-foreground">
           {BANNER_NOTICE.close}
         </button>
       </span>

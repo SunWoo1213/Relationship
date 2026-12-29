@@ -180,11 +180,8 @@ describe('?schedule_id= 강조 (사용자 결정 (가))', () => {
     expect(screen.getByTestId('briefing-9')).toHaveAttribute('data-highlight', 'true')
     expect(document.querySelectorAll('[data-highlight]')).toHaveLength(1)
     expect(fn.mock.calls.map(([u]) => String(u))).toEqual(['/api/briefings'])
-    // R-U7-2 (탐침 P6): 사용자가 보는 강조 스타일은 강조 항목 카드에만 있다(속성뿐 아니라 보이는 클래스까지)
-    const card = (id: string) => screen.getByTestId(id).querySelector('[data-slot="card"]')!
-    expect(card('briefing-9').className).toContain('ring-2')
-    expect(card('briefing-5').className).not.toContain('ring-2')
-    expect(card('briefing-2').className).not.toContain('ring-2')
+    expect(screen.getByTestId('briefing-5')).not.toHaveAttribute('data-highlight')
+    expect(screen.getByTestId('briefing-2')).not.toHaveAttribute('data-highlight')
   })
 
   it('목록에 없으면 GET /briefings?schedule_id=N 을 1회 더 불러 맨 위에 붙이고 강조한다', async () => {

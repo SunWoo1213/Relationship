@@ -61,7 +61,7 @@ export default function PersonList({ onNavigate, limit }: { onNavigate?: () => v
       href={HREF.persons}
       onClick={onNavigate}
       data-testid="sidebar-see-all"
-      className="mt-1 block rounded-md px-3 py-2 text-sm font-medium hover:bg-sidebar-accent"
+      className="mt-1 flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium hover:bg-sidebar-accent"
     >
       전체 보기 →
     </a>

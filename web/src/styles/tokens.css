@@ -34,6 +34,8 @@
     --color-sidebar: var(--sidebar);
     --color-ring: var(--ring);
     --color-input: var(--input);
+    --color-disabled: var(--disabled);
+    --color-disabled-foreground: var(--disabled-foreground);
     --color-border: var(--border);
     --color-destructive: var(--destructive);
     --color-accent-foreground: var(--accent-foreground);
@@ -81,6 +83,8 @@
     --border: #EAD9CB;
     --input: #9A8170;
     --ring: #A8323F;
+    --disabled: #CDBFB4;
+    --disabled-foreground: #5A4B41;
     --radius: 0.625rem;
     --sidebar: #FFFBF7;
     --sidebar-foreground: #2E2520;
@@ -94,7 +98,11 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
+    }
+  :focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
     }
   body {
     @apply bg-background text-foreground;
