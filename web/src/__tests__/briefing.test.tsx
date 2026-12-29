@@ -115,6 +115,13 @@ describe('브리핑 목록', () => {
     expect(within(first).getByRole('heading', { level: 3 })).toHaveTextContent(BRIEFING_NOTICE.suggestionTitle)
   })
 
+  it('제안 제목의 이모지는 낭독기 이름에 들어가지 않는다', async () => {
+    install(router({ 'GET /api/briefings': () => json(LIST) }))
+    render(<BriefingScreen />)
+    const first = await screen.findByTestId('briefing-5')
+    expect(within(first).getByRole('heading', { level: 3 })).toHaveAccessibleName('제안')
+  })
+
   it('basis 는 화면에 나오지 않는다', async () => {
     install(router({ 'GET /api/briefings': () => json(LIST) }))
     render(<BriefingScreen />)

@@ -24,7 +24,7 @@ export const BRIEFING_NOTICE = {
   running: '브리핑 만드는 중',
   runLocked: '잠시 뒤 다시 시도해 주세요.',
   runFailed: '브리핑을 만들지 못했어요. 잠시 후 다시 시도해 주세요.',
-  suggestionTitle: '💡 제안',
+  suggestionTitle: '제안',
   scheduleFailed: '그 일정의 브리핑을 불러오지 못했어요.',
   subscribe: '알림 받기',
   subscribing: '알림 켜는 중',
@@ -128,7 +128,10 @@ function BriefingItem({
         )}
         {record.suggestion && (
           <div data-field="suggestion-block">
-            <h3 className="text-sm font-medium">{BRIEFING_NOTICE.suggestionTitle}</h3>
+            <h3 className="text-sm font-medium">
+              <span aria-hidden="true">💡 </span>
+              {BRIEFING_NOTICE.suggestionTitle}
+            </h3>
             <p data-field="suggestion">{record.suggestion.text}</p>
           </div>
         )}
