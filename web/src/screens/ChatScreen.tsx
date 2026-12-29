@@ -309,7 +309,7 @@ export default function ChatScreen() {
             <div key={m.key} className="flex justify-end">
               <div
                 data-role="user"
-                className="max-w-[80%] whitespace-pre-wrap rounded-2xl bg-primary px-4 py-2 text-primary-foreground"
+                className="max-w-[80%] whitespace-pre-wrap rounded-2xl bg-foreground px-4 py-2 text-background"
               >
                 {m.text}
               </div>

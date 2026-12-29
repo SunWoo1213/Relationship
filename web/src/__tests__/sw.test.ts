@@ -1,5 +1,7 @@
 // U8 서비스 워커(web/public/sw.js). 워커 파일을 ?raw 로 읽어 가짜 self(listeners·registration·clients) 안에서 평가한다.
 // 실제 워커·푸시 서비스·네트워크는 쓰지 않는다 (결정 J).
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import swSource from '../../public/sw.js?raw'
 import manifestSource from '../../public/manifest.webmanifest?raw'
@@ -179,13 +181,17 @@ describe('manifest · index.html · 아이콘', () => {
     expect(manifest.display).toBe('standalone')
   })
 
-  it('이름은 index.html <title> 과 같고, 색은 tokens.css 의 primary(#171717)·background(#ffffff)', () => {
+  it('이름은 index.html <title> 과 같고, theme-color·background_color 는 tokens.css 의 바탕색과 같다', () => {
     const title = /<title>([^<]*)<\/title>/.exec(indexHtml)?.[1]
     expect(manifest.name).toBe(title)
     expect(manifest.short_name).toBe(title)
-    expect(manifest.theme_color).toBe('#171717')
-    expect(manifest.background_color).toBe('#ffffff')
-    expect(indexHtml).toContain('<meta name="theme-color" content="#171717" />')
+    const tokensCss = readFileSync(path.resolve(import.meta.dirname, '../styles/tokens.css'), 'utf8')
+    const background = /^:root\s*\{[^}]*--background:\s*(#[0-9a-f]{6});/im.exec(tokensCss)?.[1]?.toLowerCase()
+    expect(background).toMatch(/^#[0-9a-f]{6}$/)
+    const metaThemeColor = /<meta name="theme-color" content="([^"]*)"/.exec(indexHtml)?.[1]
+    expect(metaThemeColor?.toLowerCase()).toBe(background)
+    expect(manifest.theme_color.toLowerCase()).toBe(background)
+    expect(manifest.background_color.toLowerCase()).toBe(background)
   })
 
   it('아이콘은 192·512 두 개이고 각각 실제 파일이다(외부 주소 없음)', () => {
