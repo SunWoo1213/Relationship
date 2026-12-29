@@ -203,6 +203,34 @@ describe('대화 기록 불러오기 (P9b U6, 결정 I)', () => {
     expect(screen.getByTestId('chips-3')).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: '메시지 입력' })).toBeEnabled()
   })
+
+  it('대화 목록은 처음 기록을 받은 뒤에야 이름이 "대화"인 log 가 된다', async () => {
+    let release: (r: Response) => void = () => {}
+    const fetchFn = install(
+      routerWith({
+        '/api/chat/history?limit=50': () => new Promise<Response>((resolve) => (release = resolve)),
+      }),
+    )
+    render(<ChatScreen />)
+    await waitFor(() => expect(callsTo(fetchFn, '/api/chat/history?limit=50')).toHaveLength(1))
+    expect(screen.queryByRole('log')).toBeNull()
+
+    release(json([H(1, 'user', '지난 발화'), H(2, 'assistant', '지난 응답')]))
+    const log = await screen.findByRole('log', { name: '대화' })
+    expect(within(log).getByText('지난 발화')).toBeInTheDocument()
+    expect(within(log).getByText('지난 응답')).toBeInTheDocument()
+  })
+
+  it('기록 조회가 실패해도 그 뒤에 대화 목록은 log 가 된다', async () => {
+    install(
+      routerWith({
+        '/api/chat/history?limit=50': () => json({ detail: { code: 'internal_error' } }, 500),
+      }),
+    )
+    render(<ChatScreen />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(NOTICE.historyFailed)
+    expect(screen.getByRole('log', { name: '대화' })).toBeInTheDocument()
+  })
 })
 
 describe('입력창', () => {

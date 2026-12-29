@@ -140,6 +140,7 @@ export default function ChatScreen() {
   const [sending, setSending] = useState(false)
   const [waiting, setWaiting] = useState(0)
   const [notice, setNotice] = useState<string | null>(null)
+  const [historyLoaded, setHistoryLoaded] = useState(false)
   const noticeLocked = useNoticeRequired() // 채팅 입력·칩 답변 두 자리의 잠금(D20 결정 27)
   const nextKey = useRef(1)
   const listRef = useRef<HTMLDivElement>(null)
@@ -182,6 +183,7 @@ export default function ChatScreen() {
         const head = [...restored, ...fromHistory]
         return head.length ? [...head, ...prev] : prev
       })
+      setHistoryLoaded(true)
       // 실패는 한 줄로 알린다(R-U5-2) — 대화는 새 발화로 계속할 수 있다(입력을 막지 않는다).
       if (history.status === 'rejected') setNotice(NOTICE.historyFailed)
       else if (pending.status === 'rejected') setNotice(NOTICE.restoreFailed)
@@ -292,7 +294,13 @@ export default function ChatScreen() {
         채팅
       </h1>
 
-      <div ref={listRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto pb-4" data-testid="message-list">
+      <div
+        ref={listRef}
+        role={historyLoaded ? 'log' : undefined}
+        aria-label={historyLoaded ? '대화' : undefined}
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto pb-4"
+        data-testid="message-list"
+      >
         {messages.length === 0 && waiting === 0 && (
           <p className="pt-8 text-center text-muted-foreground">{NOTICE.empty}</p>
         )}
