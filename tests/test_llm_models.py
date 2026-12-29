@@ -18,7 +18,7 @@ from app.briefing.compose import OpenAIBriefingComposer
 from app.briefing.types import BriefingInput
 from app.er.judge import OpenAIJudge
 from app.er.types import ScoredCandidate
-from app.llm.models import MODEL_PARAMS, base_model_name, model_params
+from app.llm.models import MODEL_PARAMS, SELECTABLE_MODELS, base_model_name, chosen_model, model_params
 from app.memory.extract import ExtractEvent, OpenAIFactExtractor
 from evaluation.resolvers.llm_single import OpenAISingleCaller
 
@@ -199,7 +199,7 @@ def test_empty_per_call_setting_counts_as_unset(site, monkeypatch):
     assert sent["model"] == CODE_DEFAULT
 
 
-@pytest.mark.parametrize("model", ["gpt-4o-mini", "gpt-custom-1"])
+@pytest.mark.parametrize("model", ["gpt-4o-mini", "gpt-5.4-mini", "gpt-custom-1"])
 @pytest.mark.parametrize("site", SITES, ids=_ids)
 def test_model_without_table_arguments_gets_nothing_extra(site, model, monkeypatch):
     monkeypatch.setenv("OPENAI_MODEL", model)
@@ -316,3 +316,34 @@ def test_fallback_candidate_is_sent_with_reasoning_off(site, model, monkeypatch)
     sent = _send(site)
     assert sent["model"] == model
     assert _extras(site, sent) == {"reasoning_effort": "none"}
+
+
+def test_selectable_models_are_the_three_owner_chosen_names_in_order():
+    assert SELECTABLE_MODELS == ("gpt-6-luna", "gpt-5.6-luna", "gpt-5.4-mini")
+
+
+def test_every_selectable_model_has_a_table_row():
+    assert [m for m in SELECTABLE_MODELS if m not in MODEL_PARAMS] == []
+
+
+@pytest.mark.parametrize("stored", ["gpt-6-luna", "gpt-5.6-luna", "gpt-5.4-mini"])
+def test_chosen_model_keeps_a_selectable_name(stored):
+    assert chosen_model(stored) == stored
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        None,
+        "",
+        "gpt-4o-mini",
+        "gpt-5.4-mini-2026-03-17",
+        "gpt-6-luna-2027-03-01",
+        "gpt-custom-1",
+        "GPT-6-LUNA",
+        "gpt-6-luna ",
+    ],
+    ids=["none", "empty", "table_only", "dated_mini", "dated_luna", "unknown", "upper_case", "trailing_space"],
+)
+def test_chosen_model_means_server_default_for_anything_else(stored):
+    assert chosen_model(stored) is None

@@ -267,7 +267,7 @@ def test_both_failing_raises_with_both_reasons(step, server):
     "env",
     [
         {"LLM_PROVIDER": "openai"},
-        {"LLM_PROVIDER": "openai", "LLM_FALLBACK_MODEL": "gpt-5.4-mini"},
+        {"LLM_PROVIDER": "openai", "LLM_FALLBACK_MODEL": "gpt-4.1"},
         {"LLM_PROVIDER": "openai", "LLM_FALLBACK_MODEL": "off"},
     ],
     ids=["unset", "not-in-table", "off"],
