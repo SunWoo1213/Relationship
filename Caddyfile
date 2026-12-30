@@ -30,6 +30,12 @@
 	header /index.html Cache-Control "no-cache"
 	header /manifest.webmanifest Content-Type "application/manifest+json"
 	header -Server
+	header {
+		Strict-Transport-Security "max-age=86400"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	}
 
 	# 나머지는 프론트 정적 빌드. 라우팅은 해시 기반이라 SPA fallback 은 보험이다.
 	handle {

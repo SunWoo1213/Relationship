@@ -188,6 +188,15 @@ jobs:
           code="$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8088/api/docs)"
           echo "GET /api/docs -> $code"
           test "$code" = "404"
+      - name: 화면과 API 답에 보안 헤더, API 답은 저장 금지
+        run: |
+          curl -s -D - -o /dev/null http://localhost:8088/ | tee "$RUNNER_TEMP/page-headers.txt"
+          curl -s -D - -o /dev/null http://localhost:8088/api/auth/me | tee "$RUNNER_TEMP/api-headers.txt"
+          for name in strict-transport-security x-content-type-options referrer-policy content-security-policy; do
+            grep -qi "^$name: " "$RUNNER_TEMP/page-headers.txt"
+            grep -qi "^$name: " "$RUNNER_TEMP/api-headers.txt"
+          done
+          grep -qi '^cache-control: no-store' "$RUNNER_TEMP/api-headers.txt"
       - name: 백엔드 로그에 오류 0
         run: |
           docker compose --env-file "$APP_ENV_FILE" -f docker-compose.prod.yml logs backend > "$RUNNER_TEMP/backend.log"

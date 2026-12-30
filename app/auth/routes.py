@@ -236,14 +236,12 @@ def _availability(
 
 @router.get("/availability", response_model=AvailabilityOut)
 def availability(
-    response: Response,
     session: RequestSession,
     username: str | None = None,
     nickname: str | None = None,
 ) -> AvailabilityOut:
     if username is None and nickname is None:
         raise _invalid("missing_query")
-    response.headers["Cache-Control"] = "no-store"
     return AvailabilityOut(
         username=_availability(session, username, "username"),
         nickname=_availability(session, nickname, "nickname"),
@@ -257,24 +255,20 @@ def availability(
 
 @router.post("/mcp-token", response_model=McpTokenCreatedOut, status_code=201)
 def create_mcp_token(
-    response: Response,
     session: RequestSession,
     user: User = Depends(current_user),
     now: Callable[[], datetime] = Depends(get_auth_now),
 ) -> McpTokenCreatedOut:
     token, created_at, expires_at = issue_mcp_token(session, user.id, now())
-    response.headers["Cache-Control"] = "no-store"
     return McpTokenCreatedOut(token=token, created_at=created_at, expires_at=expires_at)
 
 
 @router.get("/mcp-token", response_model=McpTokenStatusOut)
 def get_mcp_token_status(
-    response: Response,
     session: RequestSession,
     user: User = Depends(current_user),
     now: Callable[[], datetime] = Depends(get_auth_now),
 ) -> McpTokenStatusOut:
-    response.headers["Cache-Control"] = "no-store"
     return mcp_token_status(session, user.id, now())
 
 

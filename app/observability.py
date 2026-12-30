@@ -37,8 +37,11 @@ def note_user(user_id: str) -> None:
 
 
 def response_headers() -> dict[str, str]:
+    headers = {"Cache-Control": "no-store"}
     info = _current.get()
-    return {REQUEST_ID_HEADER: info.request_id} if info else {}
+    if info is not None:
+        headers[REQUEST_ID_HEADER] = info.request_id
+    return headers
 
 
 @contextmanager
@@ -73,7 +76,9 @@ class RequestLogMiddleware:
             nonlocal status
             if message["type"] == "http.response.start":
                 status = message["status"]
-                MutableHeaders(scope=message).update(response_headers())
+                headers = MutableHeaders(scope=message)
+                for name, value in response_headers().items():
+                    headers.setdefault(name, value)
             await send(message)
 
         try:
