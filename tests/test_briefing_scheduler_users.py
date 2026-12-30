@@ -144,8 +144,7 @@ def test_out_of_window_and_already_briefed_schedules_are_not_processed(env, monk
 
     scheduler_module.default_run_once(now=_clock)
 
-    # 대상이 없으므로 표식 ctx 한 번뿐 -- A·B·C 는 불리지 않는다
-    assert [c["user_id"] for c in calls] == [""]
+    assert calls == []
 
 
 def test_window_boundaries_are_inclusive_at_lead_hours_and_exclude_one_minute_later(
@@ -283,47 +282,33 @@ def test_other_users_subscription_is_not_used_for_a_users_schedule(env, monkeypa
 
 
 # ---------------------------------------------------------------------------
-# 대상 0명 -- 표식 ctx 1회 (결정 U)
+# 대상 0명
 # ---------------------------------------------------------------------------
 
 
-def test_zero_targets_calls_run_briefings_once_with_empty_marker_user(env, monkeypatch):
+def test_zero_targets_do_not_build_the_composer_or_run_briefings(env, monkeypatch):
     calls = _spy(monkeypatch)
+    monkeypatch.setattr(scheduler_module, "composer_from_env", lambda: pytest.fail("composer"))
 
     scheduler_module.default_run_once(now=_clock)
 
-    assert len(calls) == 1
-    assert calls[0]["user_id"] == ""
-    assert calls[0]["kwargs"]["trigger"] == "scheduler"
+    assert calls == []
 
 
-def test_zero_targets_leave_exactly_one_briefing_run_trace_in_old_format(env):
+def test_zero_targets_leave_no_trace_row_and_one_log_line(env, caplog):
     before = _run_count(env)
+    caplog.set_level("INFO", logger=scheduler_module.logger.name)
 
     scheduler_module.default_run_once(now=_clock)
 
-    assert _run_count(env) == before + 1
-    row = env.execute(
-        select(AgentTrace)
-        .where(AgentTrace.step == "briefing_run")
-        .order_by(AgentTrace.id.desc())
-        .limit(1)
-    ).scalar_one()
-    assert row.session_id.startswith("briefing:")
-    assert not row.session_id.startswith("briefing-scheduler:")
-    assert set(row.output) >= {
-        "trigger", "now", "window", "lead_hours", "selected", "skipped", "briefed", "errors"
-    }
-    assert row.output["trigger"] == "scheduler"
-    assert row.output["selected"] == []
-    assert row.output["lead_hours"] == 24
+    assert _run_count(env) == before
+    assert [(r.message, r.fields) for r in caplog.records] == [("briefing_loop", {"due_users": 0})]
 
 
-def test_one_or_more_targets_never_call_the_marker_ctx(env, monkeypatch):
+def test_one_or_more_targets_run_only_for_those_users(env, monkeypatch):
     _schedule(env, _person(env, A), NOW + timedelta(hours=3))
     calls = _spy(monkeypatch)
 
     scheduler_module.default_run_once(now=_clock)
 
     assert [c["user_id"] for c in calls] == [A]
-    assert "" not in [c["user_id"] for c in calls]

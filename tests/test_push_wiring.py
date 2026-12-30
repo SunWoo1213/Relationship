@@ -308,6 +308,7 @@ def _spy_run_briefings(monkeypatch) -> dict[str, Any]:
 def test_scheduler_passes_null_notifier_without_keys(scheduler_env, monkeypatch):
     captured = _spy_run_briefings(monkeypatch)
 
+    monkeypatch.setattr(scheduler_module, "_due_user_ids", lambda *args: ["push-user"])
     scheduler_module.default_run_once()
 
     notifier = captured["kwargs"]["notifier"]
@@ -320,6 +321,7 @@ def test_scheduler_passes_misconfigured_notifier_with_half_keys(scheduler_env, m
     monkeypatch.setenv("VAPID_PUBLIC_KEY", public_key)
     captured = _spy_run_briefings(monkeypatch)
 
+    monkeypatch.setattr(scheduler_module, "_due_user_ids", lambda *args: ["push-user"])
     scheduler_module.default_run_once()
 
     assert isinstance(captured["kwargs"]["notifier"], MisconfiguredNotifier)
@@ -335,14 +337,14 @@ def test_scheduler_passes_web_push_notifier_sharing_session_user_and_clock(
     monkeypatch.setattr(notifier_module, "PyWebPushSender", lambda: sender)
     captured = _spy_run_briefings(monkeypatch)
 
+    monkeypatch.setattr(scheduler_module, "_due_user_ids", lambda *args: ["push-user"])
     scheduler_module.default_run_once()
 
     notifier = captured["kwargs"]["notifier"]
     ctx = captured["ctx"]
     assert isinstance(notifier, WebPushNotifier)
     assert notifier.session is ctx.session is scheduler_env
-    # 일정이 없으면 대상 0명 -- 어느 계정과도 겹치지 않는 표식 `""` ctx(결정 U)
-    assert notifier.user_id == ctx.user_id == ""
+    assert notifier.user_id == ctx.user_id == "push-user"
     assert notifier.now is ctx.now
     assert notifier.sender is sender
 

@@ -200,6 +200,7 @@ def test_manual_endpoint_and_scheduler_call_the_same_run_briefings_object(
     resp = client.post("/briefings/run")
     assert resp.status_code == 200
 
+    monkeypatch.setattr(scheduler_module, "_due_user_ids", lambda *args: ["same-object-user"])
     scheduler_module.default_run_once()
 
     assert len(calls) == 2

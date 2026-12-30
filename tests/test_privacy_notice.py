@@ -500,11 +500,7 @@ def test_scheduler_skips_unconsented_account_entirely(sched, user_row, notice) -
     assert schedule.briefed_at is None  # 브리핑되지 않았다
     assert composer.call_count == 0  # LLM 0
     assert sender.calls == []  # 푸시 0
-    runs = _briefing_runs(db)[before:]
-    # 대상이 0명이라 표식 ctx 한 번뿐이고, 그 trace 는 어떤 일정도 고르지 않았다 -- 그 계정 trace 0
-    assert len(runs) == 1
-    assert runs[0].output["selected"] == []
-    assert runs[0].output["briefed"] == []
+    assert _briefing_runs(db)[before:] == []
 
 
 def test_scheduler_briefs_higher_notice_version_account(sched) -> None:
