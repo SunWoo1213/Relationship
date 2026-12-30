@@ -617,6 +617,30 @@ describe('5xx 뒤에 저장됐는지 확인한다', () => {
     expect(screen.getByRole('button', { name: '가' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: '나' })).toBeDisabled()
   })
+
+  const busy = () => json({ detail: { code: 'busy' } }, 503)
+
+  it('서버가 바빠서 돌려보낸 글은 기록을 다시 묻지 않고 바로 입력 칸에 돌려준다', async () => {
+    const fetchFn = install(routerWith({ '/api/chat': busy }))
+    render(<ChatScreen />)
+    await sendText('민수랑 저녁')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(NOTICE.failed)
+    expect(box()).toHaveValue('민수랑 저녁')
+    expect(callsTo(fetchFn, HISTORY)).toHaveLength(1)
+  })
+
+  it('서버가 바빠서 돌려보낸 칩은 기록을 다시 묻지 않고 바로 다시 고를 수 있다', async () => {
+    const fetchFn = install(
+      routerWith({ '/api/answers/3': busy, '/api/questions/pending': () => json([pq(3, ['가', '나'])]) }),
+    )
+    render(<ChatScreen />)
+    await userEvent.setup().click(await screen.findByRole('button', { name: '가' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(NOTICE.failed)
+    expect(screen.getByRole('button', { name: '가' })).toBeEnabled()
+    expect(callsTo(fetchFn, HISTORY)).toHaveLength(1)
+  })
 })
 
 describe('인물 카드 링크', () => {

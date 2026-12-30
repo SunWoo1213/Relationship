@@ -192,7 +192,7 @@ def test_manual_path_override_receives_same_session_and_sends(db_session, manual
     seen: dict[str, Any] = {}
 
     def _override(
-        session: Session = Depends(get_session),
+        session: Session = Depends(get_session, scope="function"),
         now: Callable[[], datetime] = Depends(get_now),
     ) -> WebPushNotifier:
         seen["session"] = session
