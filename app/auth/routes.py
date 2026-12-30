@@ -27,15 +27,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.encoders import jsonable_encoder
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -71,31 +67,7 @@ from app.settings import (
     USERNAME_PATTERN,
 )
 
-class _NoInputEchoRoute(APIRoute):
-    """형식 오류 422 본문에서 `input`(요청 본문 -- 비밀번호 포함)을 뺀다.
-
-    FastAPI 기본 422 는 `{"detail":[{"type","loc","msg","input"}]}` 이고 `input` 에 요청 본문이
-    그대로 실린다(누락 필드 오류에는 본문 전체 dict). 응답 본문에 비밀번호를 남기지 않는다는
-    D18 지킬 것 3 을 위해 이 라우터에서만 `input`·`ctx` 를 뺀다(전역 핸들러는 건드리지 않는다).
-    """
-
-    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        original = super().get_route_handler()
-
-        async def handler(request: Request) -> Response:
-            try:
-                return await original(request)
-            except RequestValidationError as exc:
-                errors = [
-                    {k: v for k, v in err.items() if k not in ("input", "ctx")}
-                    for err in exc.errors()
-                ]
-                return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
-
-        return handler
-
-
-router = APIRouter(prefix="/auth", route_class=_NoInputEchoRoute)
+router = APIRouter(prefix="/auth")
 
 _USERNAME_RE = re.compile(USERNAME_PATTERN)
 

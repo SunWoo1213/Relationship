@@ -72,6 +72,8 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from psycopg.errors import LockNotAvailable, QueryCanceled
 from sqlalchemy.exc import OperationalError
@@ -147,6 +149,15 @@ def _register_mcp(app: FastAPI) -> None:
     endpoint, manager = build_mcp_endpoint(SessionLocal, _now)
     app.router.routes.append(Route("/mcp", endpoint=endpoint, methods=["GET", "POST", "DELETE"]))
     app.state.mcp_session_manager = manager
+
+
+def _request_validation_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, RequestValidationError)
+    errors = [
+        {key: value for key, value in error.items() if key not in ("input", "ctx")}
+        for error in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
 
 def _not_found_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -254,6 +265,7 @@ def create_app() -> FastAPI:
     _register_push_dev_page(app)
     _register_mcp(app)
 
+    app.add_exception_handler(RequestValidationError, _request_validation_handler)
     app.add_exception_handler(PersonNotFound, _not_found_handler)
     app.add_exception_handler(QuestionNotFound, _not_found_handler)
     app.add_exception_handler(ScheduleNotFound, _not_found_handler)

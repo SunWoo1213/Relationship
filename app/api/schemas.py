@@ -44,9 +44,11 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
+
+StorableText = Annotated[str, Field(pattern=r"^[^\x00]*$")]
 
 
 class AnswerIn(BaseModel):
@@ -74,7 +76,7 @@ class ChatIn(BaseModel):
     발화 1건 = 턴 1회")."""
 
     # 결정 V(P9b-auth) -- 최대 2000자. 넘으면 기본 422(DB·LLM 호출 0).
-    utterance: str = Field(min_length=1, max_length=CHAT_UTTERANCE_MAX_LENGTH)
+    utterance: StorableText = Field(min_length=1, max_length=CHAT_UTTERANCE_MAX_LENGTH)
 
 
 class StoredOut(BaseModel):
@@ -301,7 +303,7 @@ class PushSubscriptionIn(BaseModel):
     **받기만 하고 저장하지 않는다**(`push_subscriptions` 에 그 열이
     없다, 01-plan 결정 F)."""
 
-    endpoint: str
+    endpoint: StorableText
     keys: PushSubscriptionKeysIn
     expirationTime: float | None = None
 
