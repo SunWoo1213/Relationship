@@ -17,6 +17,7 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
+COPY app/db/event_type_labels.json /app/db/event_type_labels.json
 RUN npm run build
 
 # ---------------------------------------------------------------------------

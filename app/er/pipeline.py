@@ -76,6 +76,7 @@ U7).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -85,6 +86,7 @@ from app.db.models import AgentTrace
 from app.er.candidates import search_candidates
 from app.er.confidence import Decision, decide
 from app.er.judge import Judge, JudgeUnavailable, judge_from_env
+from app.er.options import NameClue, distinct_labels, name_clues
 from app.er.rules import run_rule_stage
 from app.er.types import (
     ER_TRACE_STEP,
@@ -103,7 +105,6 @@ from app.tools.persons import update_person
 from app.tools.questions import ask_user
 from app.tools.types import AFFIRMATIVE_KEY, InvalidValue
 
-#: identity 질문 옵션에 담을 후보 표시 이름 최대 개수(결정4).
 _MAX_IDENTITY_OPTIONS = 3
 
 _IDENTITY_REJECT_OPTION = "아니요, 다른 사람이에요"
@@ -169,25 +170,8 @@ def _build_ask_payload(
     mention: str,
     utterance: str,
     confidence_breakdown: dict[str, Any],
+    clues: Mapping[int, NameClue] | None = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """`ask_user` 에 그대로 넘길 수 있는 페이로드를 **만들기만** 한다(결정4
-    -- 저장은 `apply_resolution`, U7). `ask_payload["context"]` 는
-    `app.tools.questions.ask_user` 가 요구하는 `AFFIRMATIVE_KEY`(F-b97a06)
-    를 이미 채운 채로 돌려준다 -- U7 이 그대로 splat 해 호출할 수 있게.
-
-    반환값 `(ask_payload, suggested_display_name)`:
-    - `band == "merge"`: `ask_payload=None`, `suggested_display_name` 은
-      귀속된 후보의 `display_name`(결정3-b -- merge 는 별칭만 누적하고
-      표시 이름은 확인 후에만 바꾼다).
-    - `band == "identity"`: 후보 표시 이름 최대 3개(±`s_emb` 내림차순, 동점은
-      `person_id` 로 결정적 정렬) + 거절 문구를 `options` 로, 후보 이름만
-      `affirmative_options`/`context[AFFIRMATIVE_KEY]` 로 담는다.
-      `context.candidate_ids` 는 이름→id 매핑(P2 04-review §7 이 남긴
-      "질문이 인물에 안 묶인다"는 구멍을 P5 가 메울 재료).
-    - `band == "new_person"`: 후보 나열 없이 `mention` 하나로 새 인물 생성
-      여부를 묻는다(D1 "승인 시에만 create_person").
-    """
-
     if band == "merge":
         matched_person_id = confidence_breakdown.get("matched_person_id")
         matched = next((c for c in passed if c.person_id == matched_person_id), None)
@@ -195,9 +179,13 @@ def _build_ask_payload(
         return None, suggested_display_name
 
     if band == "identity":
-        top = sorted(passed, key=lambda c: (-c.s_emb, c.person_id))[:_MAX_IDENTITY_OPTIONS]
-        names = [c.display_name for c in top]
-        candidate_ids = {c.display_name: c.person_id for c in top}
+        clues = clues or {}
+        ranked = sorted(passed, key=lambda c: (-c.s_emb, c.person_id))
+        top = [
+            c for n, c in enumerate(ranked) if n < _MAX_IDENTITY_OPTIONS or c.person_id in clues
+        ]
+        names = distinct_labels(top, clues, reserved=_IDENTITY_REJECT_OPTION)
+        candidate_ids = {name: c.person_id for name, c in zip(names, top, strict=True)}
         options = list(names) + [_IDENTITY_REJECT_OPTION]
         context = {
             "mention": mention,
@@ -208,7 +196,6 @@ def _build_ask_payload(
         }
         names_text = "/".join(names) if names else mention
         if len(names) == 1:
-            # FIX-035 -- 후보 1명이면 "중 한 분"이 어색하다.
             question = f'"{mention}" -- {names_text} 님이 맞으실까요?'
         else:
             question = f'"{mention}" -- {names_text} 중 한 분이 맞으실까요?'
@@ -221,7 +208,6 @@ def _build_ask_payload(
         }
         return ask_payload, None
 
-    # band == "new_person"
     context = {
         "mention": mention,
         "utterance": utterance,
@@ -247,11 +233,6 @@ def _run_pipeline(
     config: ERConfig,
     judge: Judge,
 ) -> Resolution:
-    """4단계 순서 그대로(원칙4). DB 쓰기 없음(결정4) -- `search_candidates`
-    가 부르는 `search_person` 자체의 `tool_call` trace 행만 별도로 남는다
-    (결정5 "내부에서 부른 search_person 의 tool_call 행은 그대로 별도로
-    남는다")."""
-
     search_result = search_candidates(ctx, mention, hints, top_k=config.top_k)
     effective_hints = search_result.hints
 
@@ -302,6 +283,7 @@ def _run_pipeline(
         mention=mention,
         utterance=utterance,
         confidence_breakdown=decision.confidence_breakdown,
+        clues=name_clues(ctx, passed) if decision.band == "identity" else None,
     )
 
     return Resolution(

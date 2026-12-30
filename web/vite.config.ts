@@ -20,6 +20,7 @@ export default defineConfig(({ mode }) => {
       emptyOutDir: true,
     },
     server: {
+      fs: { allow: ['.', '../app/db/event_type_labels.json'] },
       proxy: {
         '/api': {
           target,

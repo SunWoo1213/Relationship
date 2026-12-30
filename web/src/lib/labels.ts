@@ -1,6 +1,7 @@
 // 표시 이름 표 (FIX-039) — 서버가 준 사실 키·사건 종류·패턴 키를 한글 이름으로만 바꿔 보여 준다.
 // 서버 값(value · content · 원문 · 제목 · sentence)은 건드리지 않는다. 표에 없는 문자열은 받은 그대로 돌려준다.
 // 원본: 사실 키 9종 = app/memory/types.py::FACT_KEYS, 사건 종류 7종 = app/db/models.py::EVENT_TYPES.
+import eventTypeLabels from '../../../app/db/event_type_labels.json'
 
 export const FACT_KEY_LABELS: Readonly<Record<string, string>> = {
   job: '직업',
@@ -14,15 +15,7 @@ export const FACT_KEY_LABELS: Readonly<Record<string, string>> = {
   contact_note: '연락·만남 메모',
 }
 
-export const EVENT_TYPE_LABELS: Readonly<Record<string, string>> = {
-  conflict: '갈등',
-  praise: '칭찬',
-  meal: '식사',
-  meeting: '만남',
-  personal_share: '개인 이야기',
-  favor: '도움',
-  other: '기타',
-}
+export const EVENT_TYPE_LABELS: Readonly<Record<string, string>> = eventTypeLabels
 
 const PATTERN_PREFIX = 'pattern:'
 
