@@ -29,11 +29,13 @@ from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 import app.agent.loop as loop_module
+import app.db.session as db_session_module
 from app.agent.propose import FakeProposer
 from app.api.deps import get_embedder, get_judge, get_proposer
 from app.briefing.run import run_briefings
@@ -46,11 +48,13 @@ from app.briefing.types import (
 from app.db.models import (
     ALIAS_SOURCES,
     AgentTrace,
+    ChatMessage,
     Event,
     PendingQuestion,
     Person,
     PersonAlias,
     Schedule,
+    User,
 )
 from app.db.session import session_scope
 from app.er.judge import FakeJudge
@@ -495,3 +499,65 @@ def test_run_briefings_real_session_scope_isolates_failed_schedule(db_engine) ->
             cleanup.commit()
         finally:
             cleanup.close()
+
+
+class _CommitFails(Session):
+    def commit(self) -> None:
+        raise RuntimeError("commit failed")
+
+
+def test_chat_commit_failure_returns_500_and_stores_nothing(
+    db_engine, fake_embedder, monkeypatch
+) -> None:
+    user_id = _unique("chat-commit")
+    utterance = "오늘 민수랑 저녁 먹었어"
+    calls = [
+        {
+            "name": "add_event",
+            "args": {
+                "person": "민수",
+                "type": "meal",
+                "content": "저녁",
+                "occurred_at": _NOW.isoformat(),
+            },
+        }
+    ]
+    app = create_app()
+    app.dependency_overrides[get_embedder] = lambda: fake_embedder
+    app.dependency_overrides[get_proposer] = lambda: FakeProposer(table={utterance: calls})
+    app.dependency_overrides[get_judge] = lambda: FakeJudge(table={})
+    with committed_login(
+        app, lambda: Session(bind=db_engine), user_id=user_id, raise_server_exceptions=False
+    ) as client:
+        monkeypatch.setattr(
+            db_session_module, "SessionLocal", lambda: _CommitFails(bind=db_engine)
+        )
+        resp = client.post("/chat", json={"utterance": utterance})
+
+        assert resp.status_code == 500
+        assert resp.json() == {"detail": {"code": "internal_error"}}
+        with Session(bind=db_engine) as check:
+            for owner in (ChatMessage.user_id, PendingQuestion.user_id, Person.user_id):
+                assert check.execute(select(owner).where(owner == user_id)).first() is None
+
+
+def test_signup_commit_failure_creates_no_account(db_engine, monkeypatch) -> None:
+    username = f"u{uuid.uuid4().hex[:12]}"
+    client = TestClient(
+        create_app(), base_url="https://testserver", raise_server_exceptions=False
+    )
+    monkeypatch.setattr(db_session_module, "SessionLocal", lambda: _CommitFails(bind=db_engine))
+    resp = client.post(
+        "/auth/signup",
+        json={
+            "username": username,
+            "password": "test-only-pass-1234",
+            "nickname": username,
+            "privacy_notice_accepted": True,
+        },
+    )
+
+    assert resp.status_code == 500
+    assert "set-cookie" not in resp.headers
+    with Session(bind=db_engine) as check:
+        assert check.execute(select(User.id).where(User.username == username)).first() is None
