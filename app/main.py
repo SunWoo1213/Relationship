@@ -80,6 +80,7 @@ from app.auth.origin import OriginCheckMiddleware
 from app.auth.routes import router as auth_router
 from app.briefing.scheduler import start_scheduler_task
 from app.db.session import SessionLocal
+from app.observability import RequestLogMiddleware, response_headers
 from app.settings import briefing_scheduler_enabled, mcp_enabled, push_dev_page_enabled
 from app.tools.types import (
     ConfirmationRequired,
@@ -183,8 +184,13 @@ def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONRespon
         return JSONResponse(
             status_code=503,
             content={"status": "degraded", "db": "down", "alembic_revision": None},
+            headers=response_headers(),
         )
-    return JSONResponse(status_code=500, content={"detail": {"code": "internal_error"}})
+    return JSONResponse(
+        status_code=500,
+        content={"detail": {"code": "internal_error"}},
+        headers=response_headers(),
+    )
 
 
 @asynccontextmanager
@@ -214,13 +220,9 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 def create_app() -> FastAPI:
-    """앱 팩토리. 스위치가 꺼져 있으면(기본값) lifespan 은 아무것도 하지
-    않아 엔진을 만들지 않고 DB 접속도 확인하지 않는다(리스크 A). 켜져
-    있으면 lifespan 이 1분 주기 브리핑 작업만 띄운다(P6-briefing U7,
-    모듈 docstring 참고)."""
     app = FastAPI(title="관계 메모리 에이전트 API", lifespan=_lifespan)
-    # P9b-auth U2(결정 T) -- 상태 변경 요청의 Origin 검사를 앱 전역 한 곳에서.
     app.add_middleware(OriginCheckMiddleware)
+    app.add_middleware(RequestLogMiddleware)
     app.include_router(router)
     app.include_router(auth_router)
     _register_push_dev_page(app)

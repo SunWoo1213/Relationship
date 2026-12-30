@@ -25,6 +25,7 @@ from fastapi import Depends, HTTPException, Request
 from app.auth.sessions import cookie_name, find_user_by_token
 from app.db.models import User
 from app.db.session import RequestSession
+from app.observability import note_user
 from app.settings import PRIVACY_NOTICE_VERSION
 
 
@@ -48,6 +49,7 @@ def current_user(
     user = find_user_by_token(session, token, now())
     if user is None:
         raise unauthenticated()
+    note_user(user.id)
     return user
 
 

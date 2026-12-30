@@ -43,7 +43,7 @@ config = context.config
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # autogenerate 대상 메타데이터 -- app/db/models.py 가 진실의 원천(01-plan 결정 1).
 target_metadata = Base.metadata

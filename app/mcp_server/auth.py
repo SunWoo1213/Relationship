@@ -26,6 +26,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.auth.mcp_tokens import user_id_for_mcp_token
+from app.observability import note_user
 
 #: 인증된 사용자 id 를 싣는 `scope["state"]` 키. 도구(`server.py`)가 같은 이름으로 읽는다.
 USER_ID_STATE_KEY = "relmemo_mcp_user_id"
@@ -86,16 +87,16 @@ class BearerAuthApp:
             session.close()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":  # `Route` 는 http 만 넘긴다 -- 방어적으로 그대로 닫는다.
+        if scope["type"] != "http":
             return
         token = _bearer_token(scope)
         if token is None:
-            await _unauthorized()(scope, receive, send)  # DB 조회 0
+            await _unauthorized()(scope, receive, send)
             return
         user_id = await anyio.to_thread.run_sync(self._lookup, token)
         if user_id is None:
             await _unauthorized()(scope, receive, send)
             return
-        # 공유될 수 있는 기존 state 딕셔너리를 고치지 않고 새로 만든다.
+        note_user(user_id)
         scope["state"] = {**scope.get("state", {}), USER_ID_STATE_KEY: user_id}
         await self.inner(scope, receive, send)

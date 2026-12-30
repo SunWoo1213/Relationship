@@ -91,6 +91,7 @@ from app.briefing.compose import composer_from_env
 from app.briefing.run import run_briefings
 from app.db.models import Person, Schedule, User
 from app.db.session import session_scope
+from app.observability import job_scope
 from app.settings import BRIEFING_INTERVAL_SECONDS, PRIVACY_NOTICE_VERSION
 from app.tools.context import ToolContext
 
@@ -189,22 +190,17 @@ def _utc_now() -> datetime:
 
 
 async def run_scheduler_loop(*, interval_seconds: float, run_once: RunOnce) -> None:
-    """`interval_seconds` 마다 `run_once()` 를 스레드 풀에서 한 번 돌리는
-    무한 루프(모듈 docstring "루프 구조" 절). 앱 종료 시 바깥에서
-    `task.cancel()` 하면 `asyncio.sleep`/`asyncio.to_thread` 대기 지점에서
-    `CancelledError` 가 일어나 이 루프가 끝난다(삼키지 않고 그대로
-    올린다)."""
-
     while True:
         await asyncio.sleep(interval_seconds)
-        try:
-            await asyncio.to_thread(run_once)
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001 -- 의도적으로 넓게 잡는다(루프 생존, 01-plan U7)
-            logger.exception(
-                "브리핑 주기 작업 실행 중 예외가 났습니다 -- 다음 주기에 다시 시도합니다"
-            )
+        with job_scope():
+            try:
+                await asyncio.to_thread(run_once)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception(
+                    "브리핑 주기 작업 실행 중 예외가 났습니다 -- 다음 주기에 다시 시도합니다"
+                )
 
 
 def start_scheduler_task(

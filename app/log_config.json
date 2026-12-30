@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "disable_existing_loggers": false,
+  "formatters": {"json": {"()": "app.observability.JsonFormatter"}},
+  "handlers": {"out": {"class": "logging.StreamHandler", "formatter": "json", "stream": "ext://sys.stdout"}},
+  "root": {"handlers": ["out"], "level": "WARNING"},
+  "loggers": {
+    "app": {"level": "INFO"},
+    "uvicorn": {"level": "INFO"},
+    "uvicorn.access": {"handlers": [], "propagate": false}
+  }
+}

@@ -105,12 +105,15 @@ base64url)을 `app/api/schemas.py::PushSubscriptionIn` 의 pydantic
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent import LoopError, Proposer, resume_turn, run_turn
 from app.agent.types import LOOP_TRACE_TOOL_NAME, STEP_LOOP_ERROR
@@ -175,6 +178,8 @@ from app.tools.context import TRACE_MAX_STRING, ToolContext
 from app.tools.questions import answer_question, list_pending
 from app.tools.types import ToolError
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
 
 #: 결정 G -- 루프 예외를 삼켰을 때 보이는 한 줄. 감정·고민 상담 문장이 아니라
@@ -183,8 +188,16 @@ _LOOP_ERROR_REPLY = "지금은 기억하지 못했어요. 잠시 뒤 다시 말�
 
 
 @router.get("/health", response_model=HealthOut)
-def health(session: RequestSession) -> HealthOut:
-    session.execute(text("SELECT 1"))
+def health(session: RequestSession) -> HealthOut | JSONResponse:
+    try:
+        session.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        session.rollback()
+        logger.exception("health_db_down")
+        return JSONResponse(
+            status_code=503,
+            content={"status": "degraded", "db": "down", "alembic_revision": None},
+        )
     try:
         revision = session.execute(
             text("SELECT version_num FROM alembic_version")

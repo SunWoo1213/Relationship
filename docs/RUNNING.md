@@ -92,12 +92,12 @@ $env:POSTGRES_PORT="5433"; alembic upgrade head
 
 ```bash
 # bash — 로컬 포트가 5432가 아니면(위 절의 5433 예시) 셸 변수로 앞에 붙인다
-POSTGRES_PORT=5433 python -m uvicorn app.main:app --reload
+POSTGRES_PORT=5433 python -m uvicorn app.main:app --reload --log-config app/log_config.json
 ```
 
 ```powershell
 # PowerShell
-$env:POSTGRES_PORT="5433"; python -m uvicorn app.main:app --reload
+$env:POSTGRES_PORT="5433"; python -m uvicorn app.main:app --reload --log-config app/log_config.json
 ```
 
 ```bash
@@ -105,6 +105,16 @@ curl http://localhost:8000/health
 ```
 
 기대 출력: `{"status":"ok","db":"up","alembic_revision":"0001"}` (DB 접속이 안 되면 503 `{"status":"degraded","db":"down"}` — 접속 문자열·비밀번호는 어떤 경우에도 본문에 나오지 않는다).
+
+**요청 하나의 로그 찾기** — 모든 답에 `X-Request-ID` 헤더가 있다. 서버 로그는 한 줄이 JSON 하나이고, 같은 요청의 줄은 `request_id`가 같다. 주기 브리핑이 한 번 돌 때의 줄은 `job-`으로 시작하는 번호를 함께 쓴다.
+
+```bash
+curl -si http://localhost:8000/health | grep -i x-request-id
+# 운영 compose 에서 그 번호의 줄만 보기
+docker compose -f docker-compose.prod.yml logs --no-log-prefix backend | grep <번호>
+```
+
+오류 줄의 `error`에는 예외 종류와 코드 위치만 있다. 예외의 글은 채팅 내용이 섞일 수 있어 적지 않는다. `--log-config`를 빼고 띄우면 이 형식이 적용되지 않아 예외의 글이 그대로 콘솔에 찍힌다.
 
 `ask_user`가 저장한 질문에 답하는 예:
 
