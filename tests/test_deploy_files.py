@@ -295,6 +295,7 @@ def test_entrypoint_migrates_then_execs_single_worker():
     assert run_line.lstrip().startswith("exec ")
     assert re.search(r"--workers 1\b", run_line)
     assert "app.main:app" in run_line
+    assert "--log-config app/log_config.json" in run_line
 
 
 # ⑬ -------------------------------------------------------------------------------------------
@@ -418,7 +419,7 @@ def test_ci_deploy_smoke_job_contract():
     assert 'test "$code" = "200"' in job
     assert re.search(r"curl -s -o /dev/null -w '%\{http_code\}' http://localhost:8088/api/docs\)", job)
     assert 'test "$code" = "404"' in job
-    assert "grep -q Traceback" in job
+    assert "grep -qE 'Traceback|\"level\": \"ERROR\"'" in job
     # 실패하면 로그를 남기고, 성공·실패와 무관하게 정리한다.
     assert re.search(r"if: failure\(\)\s*\n\s*run: .*logs --tail=200", job)
     assert re.search(r"if: always\(\)\s*\n\s*run: .*-f docker-compose\.prod\.yml down\s*$", job, re.M)

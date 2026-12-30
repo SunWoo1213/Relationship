@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
 import app.db.session as db_session_module
 from app.api.deps import get_session
@@ -278,3 +279,19 @@ def test_create_app_does_not_create_engine(monkeypatch: pytest.MonkeyPatch) -> N
     create_app()
 
     assert calls == []
+
+
+@dbtest
+def test_health_returns_503_itself_when_the_query_fails(db_session, monkeypatch) -> None:
+    def _fail(*args, **kwargs):
+        raise OperationalError("SELECT 1", {}, Exception("down"))
+
+    app = create_app()
+    app.dependency_overrides[get_session] = lambda: db_session
+    client = TestClient(app)
+    monkeypatch.setattr(db_session, "execute", _fail)
+
+    resp = client.get("/health")
+
+    assert resp.status_code == 503
+    assert resp.json() == {"status": "degraded", "db": "down", "alembic_revision": None}
