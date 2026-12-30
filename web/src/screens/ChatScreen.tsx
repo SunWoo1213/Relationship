@@ -53,6 +53,10 @@ interface Message {
   link?: boolean
 }
 
+function isServerFailure(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 500
+}
+
 function hasStored(stored: StoredOut): boolean {
   return stored.persons > 0 || stored.events > 0
 }
@@ -143,6 +147,8 @@ export default function ChatScreen() {
   const [historyLoaded, setHistoryLoaded] = useState(false)
   const noticeLocked = useNoticeRequired() // 채팅 입력·칩 답변 두 자리의 잠금(D20 결정 27)
   const nextKey = useRef(1)
+  const lastRowIdAtOpen = useRef<number | null>(null)
+  const savedUtterances = useRef<string[]>([])
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   // 동의로 잠금이 풀리면(true → false) 포커스를 입력 칸으로 옮긴다(R2-2). 포커스만 옮기며 자동 전송은 없다.
@@ -162,13 +168,13 @@ export default function ChatScreen() {
     )
   }, [])
 
-  // 진입 시 ① 대화 기록(결정 I 의 개수)을 서버 순서 그대로 채우고 ② 미답변 질문 전부를 질문별로 복원한다 (결정 E).
-  // 기록의 assistant 줄 중 question_id 가 미답변 질문 번호와 같으면 그 줄에 칩을 붙인다(질문 문장이 두 번 보이지 않게).
-  // 기록에 없는 미답변 질문(기록 개수 밖)은 지금까지처럼 맨 앞에 복원한다.
   useEffect(() => {
     let alive = true
     Promise.allSettled([getChatHistory(), getPendingQuestions()]).then(([history, pending]) => {
       if (!alive) return
+      if (history.status === 'fulfilled') {
+        lastRowIdAtOpen.current = Math.max(0, ...history.value.map((row) => row.id))
+      }
       const pendingList = pending.status === 'fulfilled' ? pending.value : []
       const byId = new Map(pendingList.map((q) => [q.question_id, q]))
       const attached = new Set<number>()
@@ -184,7 +190,6 @@ export default function ChatScreen() {
         return head.length ? [...head, ...prev] : prev
       })
       setHistoryLoaded(true)
-      // 실패는 한 줄로 알린다(R-U5-2) — 대화는 새 발화로 계속할 수 있다(입력을 막지 않는다).
       if (history.status === 'rejected') setNotice(NOTICE.historyFailed)
       else if (pending.status === 'rejected') setNotice(NOTICE.restoreFailed)
     })
@@ -206,6 +211,30 @@ export default function ChatScreen() {
     el.style.height = `${Math.min(el.scrollHeight, INPUT_MAX_HEIGHT)}px`
   }
 
+  function findSavedUtterance(history: ChatHistoryItemOut[], text: string): ChatHistoryItemOut | undefined {
+    const openedAt = lastRowIdAtOpen.current
+    if (openedAt === null) return undefined
+    const rows = history.filter(
+      (row) => row.id > openedAt && row.role === 'user' && row.question_id === null && row.content === text,
+    )
+    const alreadyShown = savedUtterances.current.filter((saved) => saved === text).length
+    return rows.length > alreadyShown ? rows.at(-1) : undefined
+  }
+
+  async function findSavedReply(
+    findUserRow: (history: ChatHistoryItemOut[]) => ChatHistoryItemOut | undefined,
+  ): Promise<Message | null> {
+    try {
+      const [history, pending] = await Promise.all([getChatHistory(), getPendingQuestions()])
+      const userRow = findUserRow(history)
+      const reply = userRow && history[history.indexOf(userRow) + 1]
+      if (!reply) return null
+      return toHistoryMessage(reply, new Map(pending.map((q) => [q.question_id, q])), new Set(), newKey())
+    } catch {
+      return null
+    }
+  }
+
   async function send() {
     const text = draft.trim()
     if (noticeLocked || !text || sending) return
@@ -218,7 +247,8 @@ export default function ChatScreen() {
     setWaiting((n) => n + 1)
     try {
       const out = await postChat(text)
-      if (out.stored.persons > 0) notifyPersonsChanged() // 사이드바 인물 목록 다시 읽기 (R-U6-2)
+      savedUtterances.current.push(text)
+      if (out.stored.persons > 0) notifyPersonsChanged()
       setMessages((prev) => [
         ...prev,
         {
@@ -230,16 +260,23 @@ export default function ChatScreen() {
         },
       ])
     } catch (error) {
-      if (isNoticeRequiredError(error)) {
-        // 미동의 403 은 일반 실패가 아니라 잠금 신호다 — 서버에 저장되지 않았으므로 화면의 사용자 줄을 걷고 문장을 입력 칸에 돌려준다.
-        // 안내 영역은 전역 신호로 이미 떠 있다. 자동 재전송은 없다.
-        setMessages((prev) => prev.filter((m) => m.key !== userKey))
-        // 응답을 기다리는 사이 사용자가 새로 친 글자가 있으면 그대로 둔다(R2-3) — 입력 칸이 비어 있을 때만 보낸 문장을 돌려준다.
-        setDraft((current) => (current === '' ? text : current))
-        requestAnimationFrame(resizeInput)
-      } else {
-        setNotice(NOTICE.failed)
+      const serverFailed = isServerFailure(error)
+      const reply = serverFailed ? await findSavedReply((history) => findSavedUtterance(history, text)) : null
+      if (reply) {
+        savedUtterances.current.push(text)
+        notifyPersonsChanged()
+        setMessages((prev) => [...prev, reply])
+        return
       }
+      if (serverFailed || isNoticeRequiredError(error)) {
+        setMessages((prev) => prev.filter((m) => m.key !== userKey))
+        setDraft((current) => {
+          if (current === '') return text
+          return serverFailed ? `${text}\n${current}` : current
+        })
+        requestAnimationFrame(resizeInput)
+      }
+      if (!isNoticeRequiredError(error)) setNotice(NOTICE.failed)
     } finally {
       setSending(false)
       setWaiting((n) => n - 1)
@@ -266,12 +303,20 @@ export default function ChatScreen() {
       ])
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
-        // already_answered · expired — 그 질문의 칩을 비활성으로 두고 재시도하지 않는다 (결정 E).
         patchQuestion(questionId, { selected: null, closed: true, notice: NOTICE.questionClosed })
       } else if (isNoticeRequiredError(error)) {
-        // 미동의 403 — 선택만 풀고 일반 실패 안내는 띄우지 않는다. 칩은 잠금 상태로 남았다가 동의 뒤 다시 누른다.
         patchQuestion(questionId, { selected: null })
       } else {
+        const reply = isServerFailure(error)
+          ? await findSavedReply((history) =>
+              history.find((row) => row.role === 'user' && row.question_id === questionId),
+            )
+          : null
+        if (reply) {
+          notifyPersonsChanged()
+          setMessages((prev) => [...prev, reply])
+          return
+        }
         patchQuestion(questionId, { selected: null })
         setNotice(NOTICE.failed)
       }
