@@ -251,6 +251,10 @@ PUSH_BODY_MAX_CHARS = 120
 class ServiceLimits(NamedTuple):
     embedding_timeout_seconds: float = 10.0
     embedding_max_retries: int = 1
+    db_connect_timeout_seconds: int = 5
+    db_statement_timeout_ms: int = 60_000
+    db_lock_timeout_ms: int = 45_000
+    retry_after_seconds: int = 5
 
 
 LIMITS = ServiceLimits()

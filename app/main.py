@@ -64,6 +64,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -72,6 +73,8 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
+from psycopg.errors import LockNotAvailable, QueryCanceled
+from sqlalchemy.exc import OperationalError
 from starlette.routing import Route
 
 from app.api import router
@@ -81,7 +84,7 @@ from app.auth.routes import router as auth_router
 from app.briefing.scheduler import start_scheduler_task
 from app.db.session import SessionLocal
 from app.observability import RequestLogMiddleware, response_headers
-from app.settings import briefing_scheduler_enabled, mcp_enabled, push_dev_page_enabled
+from app.settings import LIMITS, briefing_scheduler_enabled, mcp_enabled, push_dev_page_enabled
 from app.tools.types import (
     ConfirmationRequired,
     InvalidValue,
@@ -92,6 +95,7 @@ from app.tools.types import (
     ToolError,
 )
 
+logger = logging.getLogger(__name__)
 
 #: 개발·확인 전용 구독 페이지 정적 파일 위치(P7-push U6, 결정 A).
 _DEVPAGE_DIR = Path(__file__).resolve().parent / "push" / "devpage"
@@ -179,6 +183,22 @@ def _tool_error_handler(request: Request, exc: ToolError) -> JSONResponse:
     return JSONResponse(status_code=400, content={"detail": {"code": "tool_error"}})
 
 
+def _busy_response(reason: str) -> JSONResponse:
+    logger.warning("server_busy", extra={"fields": {"reason": reason}})
+    return JSONResponse(
+        status_code=503,
+        content={"detail": {"code": "busy"}},
+        headers={"Retry-After": str(LIMITS.retry_after_seconds)},
+    )
+
+
+def _database_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    cause = getattr(exc, "orig", None)
+    if isinstance(cause, (LockNotAvailable, QueryCanceled)):
+        return _busy_response(type(cause).__name__)
+    raise exc
+
+
 def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     if request.url.path == "/health":
         return JSONResponse(
@@ -235,6 +255,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(InvalidValue, _invalid_value_handler)
     app.add_exception_handler(ConfirmationRequired, _confirmation_required_handler)
     app.add_exception_handler(ToolError, _tool_error_handler)
+    app.add_exception_handler(OperationalError, _database_error_handler)
     app.add_exception_handler(Exception, _unhandled_exception_handler)
 
     return app

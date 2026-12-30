@@ -26,25 +26,26 @@ from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import sqlalchemy_url
+from app.settings import LIMITS
 
 _engine: Engine | None = None
 
 
 def get_engine() -> Engine:
-    """엔진을 최초 호출 시 1회 생성해 모듈 전역에 캐시한다.
-
-    두 번째 이후 호출은 같은 객체를 반환한다(재호출해도 재접속·재생성하지
-    않는다). import 시점에는 호출되지 않는다 -- `create_app()` 도 마찬가지로
-    이 함수를 부르지 않는다(엔진 생성은 첫 요청/첫 사용까지 미룬다).
-    """
     global _engine
     if _engine is None:
-        # connect_timeout(초) -- 접속 불가한 포트(테스트의 db_engine skip 경로,
-        # 예: 존재하지 않는 POSTGRES_PORT)에서 OS 기본 TCP 타임아웃(수십 초~)
-        # 까지 기다리지 않고 빠르게 skip 사유를 내도록 psycopg 드라이버에
-        # 넘긴다(scripts/schema_check.py 의 connect_timeout=5 와 같은 값).
+        timeouts = (
+            f"-c statement_timeout={LIMITS.db_statement_timeout_ms}"
+            f" -c lock_timeout={LIMITS.db_lock_timeout_ms}"
+        )
         _engine = create_engine(
-            sqlalchemy_url(), pool_pre_ping=True, connect_args={"connect_timeout": 5}
+            sqlalchemy_url(),
+            pool_pre_ping=True,
+            hide_parameters=True,
+            connect_args={
+                "connect_timeout": LIMITS.db_connect_timeout_seconds,
+                "options": timeouts,
+            },
         )
     return _engine
 
