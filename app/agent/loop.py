@@ -190,6 +190,7 @@ user_timezone())` 로 사용자 시간대(`APP_TIMEZONE`, 기본 `Asia/Seoul`)�
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -249,6 +250,7 @@ from app.er import (
 )
 from app.llm.call import LlmCall, llm_trace
 from app.memory import FactExtractor, after_record
+from app.observability import log_step_failed
 from app.settings import (
     LOOP_MAX_MENTIONS,
     LOOP_MAX_RESUME_BYTES,
@@ -258,6 +260,8 @@ from app.settings import (
 )
 from app.tools.context import ToolContext, amend_trace_output, to_jsonable, traced
 from app.tools.types import AFFIRMATIVE_KEY, PendingQuestionOut, PersonNotFound, ToolError
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # 해석 구간 산출물 -- `run_turn`(U5)이 기록 단계를 이어가는 재료
@@ -1386,10 +1390,6 @@ def _query_finish(
     answerer: QueryAnswerer | None,
     trace_ids: list[int | None],
 ) -> TurnResult:
-    """조회 턴 ③~⑥ 공용 꼬리(P5b U5 -- `_run_query_turn` 과 `_resume_query_turn`
-    이 함께 부른다): 카드 근거 → 템플릿/답 생성기 → 검증·폴백 → 힌트 →
-    `loop_query` trace → `TurnResult` → `loop_turn`."""
-
     counts = {"facts": 0, "patterns": 0, "timeline": 0, "schedules": 0}
     fallback_reason: str | None = None
     rejected_answer: str | None = None
@@ -1412,17 +1412,17 @@ def _query_finish(
         }
         reply, source = template_query_answer(card, now), _SRC_TEMPLATE
         if not has_evidence(card):
-            fallback_reason = "no_evidence"  # LLM 호출 0 (결정 E)
+            fallback_reason = "no_evidence"
         else:
             try:
                 if answerer is None:
-                    # 결정 K R-1 -- 모듈 속성 호출(테스트가 바꿔 끼울 수 있게).
                     from app.agent import respond as _respond
 
                     answerer = _respond.answerer_from_env()
                 answer = answerer.answer(utterance, card, now)
             except JudgeUnavailable as exc:
                 fallback_reason = f"answerer_error:{exc}"
+                log_step_failed(logger, "query_answer", exc, str(exc))
             else:
                 tokens = answer.trace_tokens()
                 model, llm_call = answer.model, answer.llm_call

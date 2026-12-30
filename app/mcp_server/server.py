@@ -116,14 +116,14 @@ def build_mcp_endpoint(
         ctx: Context, name: str, call: Callable[[Session, str], dict[str, Any]]
     ) -> CallToolResult:
         user_id = _read_user_id(ctx)
-        if user_id is None:  # R5-1 -- 조회하지 않고 오류. 첫 계정·기본 사용자로 내려가지 않는다.
-            _log.info("mcp_tool name=%s user=%s items=%d", name, "-", 0)
+        if user_id is None:
+            _log.error("mcp_tool_without_user name=%s", name)
             return _error("internal_error")
 
         def _work() -> dict[str, Any]:
             session = session_factory()
             try:
-                return call(session, user_id)  # 읽기 전용 -- commit 하지 않는다
+                return call(session, user_id)
             finally:
                 session.close()
 
@@ -132,8 +132,8 @@ def build_mcp_endpoint(
         except McpToolError as exc:
             _log.info("mcp_tool name=%s user=%s items=%d", name, user_id, 0)
             return _error(exc.code)
-        except Exception:  # noqa: BLE001 -- 예상 밖 예외는 원문 없이 `internal_error` 하나로
-            _log.info("mcp_tool name=%s user=%s items=%d", name, user_id, 0)
+        except Exception:
+            _log.exception("mcp_tool_failed name=%s user=%s", name, user_id)
             return _error("internal_error")
         _log.info("mcp_tool name=%s user=%s items=%d", name, user_id, _count(name, result))
         return _ok(result)

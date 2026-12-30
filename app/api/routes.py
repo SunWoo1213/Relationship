@@ -172,6 +172,7 @@ from app.db.session import RequestSession
 from app.embedding import EmbeddingProvider
 from app.er import Judge, JudgeUnavailable
 from app.memory import FactExtractor
+from app.observability import log_step_failed
 from app.push import VAPID_PARTIAL, save_subscription
 from app.settings import vapid_config
 from app.tools.context import TRACE_MAX_STRING, ToolContext
@@ -269,19 +270,7 @@ def submit_answer(
 
 
 def _record_loop_error(ctx: ToolContext, utterance: str, exc: Exception) -> AgentTrace:
-    """결정 G·H -- 루프 예외를 삼키며 `loop_error` trace 행 하나를 남긴다
-    (모듈 docstring "U6" 참고). `app/tools/context.py::traced()` 가 예외
-    시 만드는 `step="tool_error"` 행과는 **다른** 행이다 -- 그 행은 루프
-    내부의 어느 `@traced` 단계가 실패했는지를 가리키고, 이 행은 라우트가
-    그 예외를 여기서 삼키기로 했다는 턴 단위 사실 자체를 가리킨다(F-4d8d96
-    ·F-ca12ad 가 P5 로 넘긴 결정, 결정 H -- 같은(아직 커밋되지 않은)
-    세션에 `add()`+`flush()` 할 뿐이므로 라우트가 200 으로 끝나야
-    `get_session()` 의 `commit()` 과 함께 이 행도 남는다).
-
-    `type(exc).__name__`·`str(exc)` 만 담는다 -- `LoopError`/`ToolError`/
-    `JudgeUnavailable` 서브클래스는 전부 "짧은 코드성 메시지만 담는다"는
-    관례를 따르므로(각 클래스 docstring), 예외 원문을 그대로 옮겨도
-    프롬프트·공급자명·키가 섞이지 않는다(security §1)."""
+    log_step_failed(logger, "turn", exc, str(exc) if isinstance(exc, JudgeUnavailable) else None)
     trace = AgentTrace(
         session_id=ctx.session_id,
         step=STEP_LOOP_ERROR,

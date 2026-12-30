@@ -102,6 +102,7 @@ notify()`에서 실패하면 `"notify"`. `select_due_schedules()`(U2) 자체의
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import replace
 from datetime import timedelta
@@ -124,8 +125,11 @@ from app.briefing.types import (
 from app.db.models import AgentTrace
 from app.er.types import JudgeUnavailable
 from app.llm.call import llm_trace
+from app.observability import log_step_failed
 from app.settings import BRIEFING_LEAD_HOURS
 from app.tools.context import ToolContext
+
+logger = logging.getLogger(__name__)
 
 #: `briefing_error.output.stage` 어휘(모듈 docstring "stage 어휘" 절) --
 #: 01-plan 5종 중 이 모듈이 실제로 구분할 수 있는 3종만 쓴다.
@@ -137,13 +141,7 @@ _STAGE_NOTIFY = "notify"
 def _record_briefing_error(
     ctx: ToolContext, *, schedule_id: int, person_id: int, stage: str, error: Exception
 ) -> None:
-    """`briefing_error` trace 행 1개(결정 I). **세이브포인트 롤백이 끝난
-    뒤** 바깥 트랜잭션에서만 부른다(`app/memory/hooks.py::
-    _record_memory_error` 와 같은 자리 -- 안에서 쓰면 롤백과 함께
-    사라진다). output 은 `{schedule_id, person_id, stage, error}` 뿐이다
-    -- 프롬프트·공급자명·원문은 담지 않는다(security §1, `error` 는
-    `type(error).__name__` 만)."""
-
+    log_step_failed(logger, f"briefing_{stage}", error)
     payload = {
         "schedule_id": schedule_id,
         "person_id": person_id,
@@ -168,19 +166,11 @@ def run_briefings(
     ctx: ToolContext,
     *,
     composer: BriefingComposer,
-    notifier: Notifier = NullNotifier(),  # noqa: B008 -- NullNotifier 는 필드
-    # 없는 frozen dataclass(app/briefing/types.py) 라 공유돼도 안전하다(상태 없음).
+    notifier: Notifier = NullNotifier(),  # noqa: B008
     schedule_id: int | None = None,
     trigger: Literal["scheduler", "manual"],
     lead_hours: float = BRIEFING_LEAD_HOURS,
 ) -> BriefingRunResult:
-    """대상 선정(U2) -> 일정마다 세이브포인트로 감싸 입력 조립(U3) ->
-    생성(U4, 실패 시 템플릿 대체) -> 푸시 자리(결정 J) ->
-    `briefing_compose` trace 1행을 남기고, 실행 끝에 `briefing_run`
-    trace 1행을 남긴다(모듈 docstring 참고). 커밋은 호출자 몫이다 --
-    이 함수는 `ctx.session.flush()` 까지만 한다.
-    """
-
     run_ctx = replace(ctx, session_id=f"briefing:{uuid.uuid4()}")
     now = run_ctx.now()
 
@@ -204,14 +194,11 @@ def run_briefings(
                 try:
                     raw = composer.compose(briefing_input)
                 except JudgeUnavailable as exc:
-                    # 결정 D -- 생성기 오류면 템플릿으로 대체한다.
-                    # briefed_at 은 build_briefing_input() 이 이미
-                    # 기록했고, 이 분기는 세이브포인트를 되돌리지 않으므로
-                    # 그대로 남는다.
                     composed = template_briefing(briefing_input)
                     rejected: list[dict[str, Any]] = []
                     composer_name = "template"
                     fallback_reason = str(exc)
+                    log_step_failed(logger, "briefing_compose", exc, fallback_reason)
                 else:
                     composed, rejected = validate_briefing(briefing_input, raw)
                     composer_name = "llm"
@@ -268,12 +255,6 @@ def run_briefings(
                 )
                 run_ctx.session.flush()
         except SQLAlchemyError as exc:
-            # 모듈 docstring "SQLAlchemyError 처리 규약" -- 세이브포인트는
-            # `with` 를 빠져나오며 이미 롤백됐다. 연결 자체가 끊겼으면 더
-            # 진행할 수 없으므로 올리고(바깥 get_session()/session_scope()
-            # 가 처리), 그 밖의 DB 오류는 이 일정만 격리한다 -- 한 일정의
-            # 반복 DB 오류가 매분 나머지 일정까지 막지 않게(사용자 결정
-            # 2026-10-02, 판정 22행).
             if getattr(exc, "connection_invalidated", False) or not run_ctx.session.is_active:
                 raise
             errors += 1
@@ -282,7 +263,7 @@ def run_briefings(
             )
             skipped.append({"schedule_id": schedule.id, "reason": type(exc).__name__})
             continue
-        except Exception as exc:  # noqa: BLE001 -- 의도적으로 넓게 잡는다(세이브포인트 격리)
+        except Exception as exc:
             errors += 1
             _record_briefing_error(
                 run_ctx, schedule_id=schedule.id, person_id=person_id, stage=stage, error=exc

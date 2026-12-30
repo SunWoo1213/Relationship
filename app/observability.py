@@ -50,6 +50,13 @@ def job_scope() -> Iterator[None]:
         _current.reset(token)
 
 
+def log_step_failed(
+    logger: logging.Logger, step: str, error: Exception, code: str | None = None
+) -> None:
+    fields = {"step": step, "error_type": type(error).__name__, "code": code}
+    logger.warning("step_failed", extra={"fields": fields})
+
+
 class RequestLogMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app

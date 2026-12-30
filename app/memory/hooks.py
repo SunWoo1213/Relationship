@@ -77,7 +77,9 @@ trace, 그 안에서 `@traced` 가 남긴 `tool_error` 행, `PersonFact`/
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
+from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -88,7 +90,10 @@ from app.memory.extract import ExistingFact, Extraction, ExtractEvent, FactExtra
 from app.memory.patterns import detect_patterns
 from app.memory.promote import promote_person
 from app.memory.types import MEMORY_TRACE_TOOL_NAME, STEP_MEMORY_ERROR
+from app.observability import log_step_failed
 from app.tools.context import ToolContext
+
+logger = logging.getLogger(__name__)
 
 #: `memory_error` output.stage 어휘(결정 F "memory_error: {person_id,
 #: stage, error}"). `detect_patterns` 에서 실패하면 "pattern", `promote_
@@ -123,13 +128,10 @@ class _LazyFactExtractor:
 
 
 def _record_memory_error(ctx: ToolContext, *, person_id: int, stage: str, error: Exception) -> None:
-    """`memory_error` trace 행 1개(결정 F). **세이브포인트 롤백이 끝난
-    뒤** 바깥 트랜잭션에서만 부른다(모듈 docstring "실패 격리" 참고) --
-    안에서 add()+flush() 하면 그 행도 롤백과 함께 사라진다."""
-
-    payload = {"person_id": person_id, "stage": stage, "error": type(error).__name__}
+    payload: dict[str, Any] = {"person_id": person_id, "stage": stage, "error": type(error).__name__}
     if isinstance(error, JudgeUnavailable):
         payload["message"] = str(error)
+    log_step_failed(logger, f"memory_{stage}", error, payload.get("message"))
     ctx.session.add(
         AgentTrace(
             session_id=ctx.session_id,
