@@ -566,6 +566,22 @@ def test_one_log_line_per_tool_call_without_token_or_argument_values(client, db_
         assert str(p.id) not in rendered.replace(UID_A, "")
 
 
+def test_an_unexpected_tool_failure_is_an_error_line_not_an_empty_result(
+    client, db_session, monkeypatch, caplog
+) -> None:
+    def _explode(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("고유한이름씨")
+
+    token = _issue(db_session, UID_A)
+    monkeypatch.setattr("app.mcp_server.tools.read.list_persons", _explode)
+
+    result = _call(client, token, "list_people")
+
+    assert _text(result) == "internal_error"
+    lines = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == "uvicorn.error.mcp"]
+    assert lines == [("ERROR", f"mcp_tool_failed name=list_people user={UID_A}")]
+
+
 # ⑨ 읽기 전용 -- 데이터·trace 표 불변 -----------------------------------------------------------------------
 
 
