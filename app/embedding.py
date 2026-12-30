@@ -31,6 +31,8 @@ import os
 from collections.abc import Callable
 from typing import Protocol
 
+from app.settings import LIMITS
+
 #: D4 확정값(2026-09-03, P0-embed-pilot U2·U3) -- `text-embedding-3-small`.
 EMBEDDING_DIM = 1536
 
@@ -156,9 +158,12 @@ class OpenAIEmbeddingProvider:
                     "직접 넣어야 한다(.env.example 참조 -- 이 모듈은 .env 를 "
                     "읽지 않는다, security.md §1)."
                 )
-            from openai import OpenAI  # 지연 import: 키·SDK 없이도 임포트는 된다
+            from openai import OpenAI
 
-            self._client = OpenAI()
+            self._client = OpenAI(
+                timeout=LIMITS.embedding_timeout_seconds,
+                max_retries=LIMITS.embedding_max_retries,
+            )
         return self._client
 
     def embed(self, texts: list[str]) -> list[list[float]]:

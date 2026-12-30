@@ -248,6 +248,14 @@ PUSH_TTL_MAX_SECONDS = 86400
 PUSH_BODY_MAX_CHARS = 120
 
 
+class ServiceLimits(NamedTuple):
+    embedding_timeout_seconds: float = 10.0
+    embedding_max_retries: int = 1
+
+
+LIMITS = ServiceLimits()
+
+
 class PatternConfig(NamedTuple):
     """`pattern_config()` 반환 타입 -- 판정 창(일)·최소 횟수를 함께
     실어 날라 `memory_pattern` trace(`window_days`·`min_count`, D14)에
