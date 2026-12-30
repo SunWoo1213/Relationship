@@ -77,6 +77,7 @@ from psycopg.errors import LockNotAvailable, QueryCanceled
 from sqlalchemy.exc import OperationalError
 from starlette.routing import Route
 
+from app.admission import ServerBusy, add_lanes
 from app.api import router
 from app.auth.deps import get_auth_now
 from app.auth.origin import OriginCheckMiddleware
@@ -192,6 +193,10 @@ def _busy_response(reason: str) -> JSONResponse:
     )
 
 
+def _server_busy_handler(request: Request, exc: Exception) -> JSONResponse:
+    return _busy_response(type(exc).__name__)
+
+
 def _database_error_handler(request: Request, exc: Exception) -> JSONResponse:
     cause = getattr(exc, "orig", None)
     if isinstance(cause, (LockNotAvailable, QueryCanceled)):
@@ -241,6 +246,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     app = FastAPI(title="관계 메모리 에이전트 API", lifespan=_lifespan)
+    add_lanes(app)
     app.add_middleware(OriginCheckMiddleware)
     app.add_middleware(RequestLogMiddleware)
     app.include_router(router)
@@ -255,6 +261,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(InvalidValue, _invalid_value_handler)
     app.add_exception_handler(ConfirmationRequired, _confirmation_required_handler)
     app.add_exception_handler(ToolError, _tool_error_handler)
+    app.add_exception_handler(ServerBusy, _server_busy_handler)
     app.add_exception_handler(OperationalError, _database_error_handler)
     app.add_exception_handler(Exception, _unhandled_exception_handler)
 

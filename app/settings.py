@@ -254,7 +254,15 @@ class ServiceLimits(NamedTuple):
     db_connect_timeout_seconds: int = 5
     db_statement_timeout_ms: int = 60_000
     db_lock_timeout_ms: int = 45_000
+    db_pool_size: int = 5
+    db_max_overflow: int = 12
+    db_reserved_connections: int = 2
+    admission_wait_seconds: float = 30.0
     retry_after_seconds: int = 5
+
+    @property
+    def request_slots(self) -> int:
+        return self.db_pool_size + self.db_max_overflow - self.db_reserved_connections
 
 
 LIMITS = ServiceLimits()

@@ -57,6 +57,10 @@ function isServerFailure(error: unknown): boolean {
   return error instanceof ApiError && error.status >= 500
 }
 
+function mayHaveBeenSaved(error: unknown): boolean {
+  return isServerFailure(error) && (error as ApiError).code !== 'busy'
+}
+
 function hasStored(stored: StoredOut): boolean {
   return stored.persons > 0 || stored.events > 0
 }
@@ -261,7 +265,7 @@ export default function ChatScreen() {
       ])
     } catch (error) {
       const serverFailed = isServerFailure(error)
-      const reply = serverFailed ? await findSavedReply((history) => findSavedUtterance(history, text)) : null
+      const reply = mayHaveBeenSaved(error) ? await findSavedReply((history) => findSavedUtterance(history, text)) : null
       if (reply) {
         savedUtterances.current.push(text)
         notifyPersonsChanged()
@@ -307,7 +311,7 @@ export default function ChatScreen() {
       } else if (isNoticeRequiredError(error)) {
         patchQuestion(questionId, { selected: null })
       } else {
-        const reply = isServerFailure(error)
+        const reply = mayHaveBeenSaved(error)
           ? await findSavedReply((history) =>
               history.find((row) => row.role === 'user' && row.question_id === questionId),
             )
