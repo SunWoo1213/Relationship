@@ -489,3 +489,25 @@ def test_compose_backend_enables_mcp_by_default_with_an_env_override():
     assert re.search(r"^\s*MCP_ENABLED:\s*\$\{MCP_ENABLED:-1\}\s*$", backend, re.M)
     assert re.search(r"^# MCP_ENABLED=1\s*$", _read(ENV_EXAMPLE), re.M)
     assert not re.search(r"^MCP_ENABLED=\S", _read(ENV_EXAMPLE), re.M)  # 이름 줄에 값을 박지 않는다
+
+
+def test_caddyfile_sends_the_security_headers_on_every_response():
+    block = _brace_block(_code_text(CADDYFILE), r"\n\theader")
+    headers = dict(re.findall(r'^\s*(\S+) "([^"]+)"$', block, re.M))
+
+    assert headers["Strict-Transport-Security"] == "max-age=86400"
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Referrer-Policy"] == "same-origin"
+    policy = headers["Content-Security-Policy"].split("; ")
+    assert {"default-src 'self'", "object-src 'none'", "frame-ancestors 'none'"} <= set(policy)
+    assert not [part for part in policy if part.startswith("script-src") and "unsafe" in part]
+
+
+def test_ci_deploy_smoke_reads_the_headers_of_a_page_and_an_api_answer():
+    job = _ci_job(CI_JOB)
+
+    for path in ("/", "/api/auth/me"):
+        assert f"curl -s -D - -o /dev/null http://localhost:8088{path} " in job
+    for name in ("strict-transport-security", "x-content-type-options", "referrer-policy", "content-security-policy"):
+        assert name in job
+    assert "cache-control: no-store" in job
