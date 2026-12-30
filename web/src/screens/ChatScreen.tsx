@@ -100,7 +100,6 @@ function QuestionChips({
   onPick,
 }: {
   question: QuestionState
-  /** 전송 고지 미동의(CR-009) — 칩 답변도 서버가 막는 자리라 같이 잠근다. 동의하면 답하지 않은 칩은 다시 활성이 된다. */
   noticeLocked: boolean
   onPick: (questionId: number, option: string) => void
 }) {
@@ -115,6 +114,7 @@ function QuestionChips({
               key={`${i}-${option}`}
               type="button"
               size="sm"
+              className="h-auto min-h-11 max-w-full py-2 text-left whitespace-normal"
               variant={pressed ? 'default' : 'outline'}
               aria-pressed={pressed}
               disabled={locked}
