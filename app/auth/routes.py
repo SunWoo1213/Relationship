@@ -63,7 +63,7 @@ from app.auth.sessions import (
 )
 from app.db.models import User
 from app.push.subscriptions import delete_subscription
-from app.db.session import get_session
+from app.db.session import RequestSession
 from app.settings import (
     PASSWORD_MAX_LEN,
     PASSWORD_MIN_LEN,
@@ -137,27 +137,22 @@ def _me_out(user: User) -> MeOut:
 def signup(
     body: SignupIn,
     response: Response,
-    session: Session = Depends(get_session),
+    session: RequestSession,
     now: Callable[[], datetime] = Depends(get_auth_now),
 ) -> MeOut:
-    # ①~③ 형식 검사 -- DB 조회 0(형식 위반 입력이 DB 에 가지 않는다).
     username = normalize_username(body.username)
     if _USERNAME_RE.fullmatch(username) is None:
         raise _invalid("invalid_username")
     if not (PASSWORD_MIN_LEN <= len(body.password) <= PASSWORD_MAX_LEN):
         raise _invalid("invalid_password")
     if not is_utf8_encodable(body.password):
-        # 짝 없는 서로게이트 등 UTF-8 로 바꿀 수 없는 비밀번호 -- 해시 전에 422(500 방지).
         raise _invalid("invalid_password")
     nickname = normalize_nickname(body.nickname)
     if nickname is None:
         raise _invalid("invalid_nickname")
-    # ③' OpenAI API 전송 고지 동의(CR-009 · D20) -- 형식 검사 뒤·409 사전 조회 앞. 없음·false 모두
-    # 같은 422(`users` 행 0).
     if body.privacy_notice_accepted is not True:
         raise _invalid("notice_required")
 
-    # ④⑤ 사전 조회 -- 아이디 먼저(둘 다 겹치면 `username_taken`, 결정 AB).
     if _exists(session, User.username, username):
         raise _taken("username_taken")
     if _exists(session, User.nickname, nickname):
@@ -169,12 +164,10 @@ def signup(
         username=username,
         nickname=nickname,
         password_hash=hash_password(body.password),
-        # 가입이 고지 동의를 함께 기록한다(CR-009 · D20).
         privacy_notice_version=PRIVACY_NOTICE_VERSION,
         privacy_notice_accepted_at=signed_at,
     )
     try:
-        # ⑥ 사전 조회와 INSERT 사이 경합 -- 세이브포인트로 격리하고 제약 이름으로 코드를 정한다.
         with session.begin_nested():
             session.add(user)
             session.flush()
@@ -182,7 +175,6 @@ def signup(
         constraint = getattr(getattr(err.orig, "diag", None), "constraint_name", None)
         code = _CONSTRAINT_CODES.get(constraint or "")
         if code is None:
-            # 다른 제약 위반은 다른 결함이다 -- 409 로 숨기지 않고 다시 올린다(500).
             raise
         raise _taken(code) from None
 
@@ -195,19 +187,15 @@ def signup(
 def login(
     body: LoginIn,
     response: Response,
-    session: Session = Depends(get_session),
+    session: RequestSession,
     now: Callable[[], datetime] = Depends(get_auth_now),
 ) -> MeOut:
     username = normalize_username(body.username)
-    # 결정 A 형식에 안 맞는 아이디(NUL·서로게이트·길이 초과 등)는 가입될 수 없으므로 DB 에
-    # 묻지 않고 "없는 아이디" 로 본다(NUL 은 PostgreSQL 이 받지 못해 DataError -> 500).
     user = (
         session.execute(select(User).where(User.username == username)).scalar_one_or_none()
         if _USERNAME_RE.fullmatch(username) is not None
         else None
     )
-    # 없는 아이디에도 해시 검증을 한 번 돌린다(응답 시간 차 축소). 해시 입력 상한(결정 B 의
-    # 128자)을 넘는 비밀번호는 가입될 수 없으므로 해시하지 않고 같은 실패로 끝낸다.
     stored = user.password_hash if user is not None else dummy_hash()
     too_long = len(body.password) > PASSWORD_MAX_LEN
     ok = False if too_long else verify_password(body.password, stored)
@@ -222,11 +210,10 @@ def login(
 @router.post("/logout", status_code=204, response_class=Response)
 def logout(
     request: Request,
+    session: RequestSession,
     body: LogoutIn | None = None,
     user: User = Depends(current_user),
-    session: Session = Depends(get_session),
 ) -> Response:
-    # (U5) endpoint 가 오면 그 사용자의 그 브라우저 구독 행을 뗀다(같은 트랜잭션).
     if body is not None and body.endpoint:
         delete_subscription(session, user.id, body.endpoint)
     token = request.cookies.get(cookie_name())
@@ -244,13 +231,10 @@ def me(user: User = Depends(current_user)) -> MeOut:
 
 @router.post("/privacy-notice", status_code=204, response_class=Response)
 def accept_privacy_notice(
+    session: RequestSession,
     user: User = Depends(current_user),
-    session: Session = Depends(get_session),
     now: Callable[[], datetime] = Depends(get_auth_now),
 ) -> Response:
-    """재고지 동의(CR-009 · D20) -- 판 번호가 현재보다 낮거나 NULL 이면 현재 판·지금 시각을 기록한다.
-    이미 현재 판에 동의한 계정이 다시 불러도 204 이고 **행을 바꾸지 않는다**(처음 동의 시각이
-    동의 기록으로 남는다). 로그인 필수·본문 없음·trace·LLM 0."""
     if notice_required(user):
         user.privacy_notice_version = PRIVACY_NOTICE_VERSION
         user.privacy_notice_accepted_at = now()
@@ -281,14 +265,10 @@ def _availability(
 @router.get("/availability", response_model=AvailabilityOut)
 def availability(
     response: Response,
+    session: RequestSession,
     username: str | None = None,
     nickname: str | None = None,
-    session: Session = Depends(get_session),
 ) -> AvailabilityOut:
-    """로그인 없이 부르는 아이디·닉네임 중복 조회(CR-007 · D18 결정 11).
-
-    결과는 참고용 -- 최종 판정은 DB UNIQUE + 가입 시 409. 쓰기·trace·LLM 호출 0.
-    """
     if username is None and nickname is None:
         raise _invalid("missing_query")
     response.headers["Cache-Control"] = "no-store"
@@ -306,13 +286,11 @@ def availability(
 @router.post("/mcp-token", response_model=McpTokenCreatedOut, status_code=201)
 def create_mcp_token(
     response: Response,
+    session: RequestSession,
     user: User = Depends(current_user),
-    session: Session = Depends(get_session),
     now: Callable[[], datetime] = Depends(get_auth_now),
 ) -> McpTokenCreatedOut:
-    """발급 판정 순서: ① `current_user` ② `now` ③ 새 토큰 ④ upsert ⑤ commit ⑥ 201."""
     token, created_at, expires_at = issue_mcp_token(session, user.id, now())
-    session.commit()
     response.headers["Cache-Control"] = "no-store"
     return McpTokenCreatedOut(token=token, created_at=created_at, expires_at=expires_at)
 
@@ -320,8 +298,8 @@ def create_mcp_token(
 @router.get("/mcp-token", response_model=McpTokenStatusOut)
 def get_mcp_token_status(
     response: Response,
+    session: RequestSession,
     user: User = Depends(current_user),
-    session: Session = Depends(get_session),
     now: Callable[[], datetime] = Depends(get_auth_now),
 ) -> McpTokenStatusOut:
     response.headers["Cache-Control"] = "no-store"
@@ -330,8 +308,8 @@ def get_mcp_token_status(
 
 @router.delete("/mcp-token", status_code=204, response_class=Response)
 def delete_mcp_token(
+    session: RequestSession,
     user: User = Depends(current_user),
-    session: Session = Depends(get_session),
 ) -> Response:
     revoke_mcp_token(session, user.id)
     return Response(status_code=204)

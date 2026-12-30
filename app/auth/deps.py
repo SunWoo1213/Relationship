@@ -21,11 +21,10 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy.orm import Session
 
 from app.auth.sessions import cookie_name, find_user_by_token
 from app.db.models import User
-from app.db.session import get_session
+from app.db.session import RequestSession
 from app.settings import PRIVACY_NOTICE_VERSION
 
 
@@ -40,7 +39,7 @@ def unauthenticated() -> HTTPException:
 
 def current_user(
     request: Request,
-    session: Session = Depends(get_session),
+    session: RequestSession,
     now: Callable[[], datetime] = Depends(get_auth_now),
 ) -> User:
     token = request.cookies.get(cookie_name())

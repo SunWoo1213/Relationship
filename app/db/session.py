@@ -19,7 +19,9 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Annotated
 
+from fastapi import Depends
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -93,6 +95,9 @@ def get_session() -> Iterator[Session]:
         raise
     finally:
         session.close()
+
+
+RequestSession = Annotated[Session, Depends(get_session, scope="function")]
 
 
 @contextmanager
