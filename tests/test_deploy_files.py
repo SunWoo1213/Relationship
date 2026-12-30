@@ -434,12 +434,11 @@ def test_ci_deploy_smoke_job_contract():
 
 # ⑰ -------------------------------------------------------------------------------------------
 def test_ci_deploy_smoke_is_safe_and_independent():
-    """⑰ deploy-smoke 는 `secrets.` 0 · 비밀 모양 값 0 · 볼륨을 지우는 옵션 0(`-v`·`--volumes`·`volume rm`·prune),
-    기존 job(pytest·windows·web)은 그대로 있다."""
     job = _ci_job(CI_JOB)
     assert job, f"tests.yml 에 {CI_JOB} job 이 없다"
     assert "secrets." not in job
-    assert _secret_hits(job) == []
+    without_action_pins = re.sub(r"(uses: \S+)@[0-9a-f]{40}\b", r"\1", job)
+    assert _secret_hits(without_action_pins) == []
     assert not re.search(r"\s-v\b|--volumes|volume\s+(rm|prune)|\bprune\b", job)
     assert {"pytest", "windows", "web", CI_JOB} <= _ci_job_names()
 
