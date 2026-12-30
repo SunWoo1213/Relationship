@@ -25,10 +25,7 @@
 session.py`)를 따로 열어 `ToolContext(user_id=그 사용자)` 로 `run_briefings(
 ctx, composer=composer_from_env(), trigger="scheduler")` 를 부른다. 한 사용자
 에서 예외가 나면 그 사용자 것만 롤백하고(세션이 따로라 부분 쓰기가 남지 않는다)
-로그에는 사용자 id 만 남기고 다음 사용자로 간다. **대상이 0명이면** 어느
-계정과도 겹치지 않는 표식 `user_id=""` 로 `run_briefings` 를 1회 부른다(결정 U)
--- 선택 0건이라 LLM·푸시 호출 0 이고 `briefing_run` trace 1행만 남아 주기
-작업이 살아 있다는 신호(P9 S13)가 유지된다. `session_scope()` 가 정상 종료 시
+로그에는 사용자 id 만 남기고 다음 사용자로 간다. `session_scope()` 가 정상 종료 시
 commit, 예외 시 rollback, 항상 close 하므로 이 함수 자신은 커밋하지 않는다
 (01-plan 결정 2 와 같은 경계 -- U5 `run_briefings()` 는 `flush()` 까지만 한다).
 
@@ -100,11 +97,6 @@ logger = logging.getLogger(__name__)
 #: `run_once` 콜러블의 타입 별칭 -- 동기 함수다(스레드 풀에서 돈다).
 RunOnce = Callable[[], None]
 
-#: 대상 사용자가 0명일 때 `run_briefings` 에 넘기는 표식 `user_id`(결정 U). `users.id`
-#: 는 uuid4 hex 이고 아이디 규칙도 3자 이상이라 빈 문자열과 겹치는 계정이 없다 --
-#: 이 ctx 로는 어떤 계정의 일정도 선택되지 않는다.
-NO_USER_MARKER = ""
-
 
 def _due_user_ids(
     session: Session, now: datetime, lead_hours: float
@@ -163,25 +155,19 @@ def _run_for_user(
 
 
 def default_run_once(now: Callable[[], datetime] | None = None) -> None:
-    """주기 작업 한 번의 실제 실행(모듈 docstring "실행 하나" 절). 운영
-    경로가 `start_scheduler_task()` 를 통해 기본으로 쓰는 함수다. `now` 는
-    시계 주입(테스트용, 생략하면 실제 시계)."""
-
     if now is None:
         now = _utc_now
-    # 호출 시점에 모듈 전역을 읽는다 -- 목록 질의와 run_briefings 양쪽에 같은 값.
     lead_hours = settings_module.BRIEFING_LEAD_HOURS
 
     with session_scope() as session:
         user_ids = _due_user_ids(session, now(), lead_hours)
 
-    if not user_ids:
-        user_ids = [NO_USER_MARKER]
+    logger.info("briefing_loop", extra={"fields": {"due_users": len(user_ids)}})
 
     for user_id in user_ids:
         try:
             _run_for_user(user_id, now, lead_hours)
-        except Exception:  # noqa: BLE001 -- 한 사용자의 실패가 다른 사용자를 막지 않게 한다
+        except Exception:
             logger.exception("브리핑 실행 중 예외가 났습니다 user_id=%s", user_id)
 
 

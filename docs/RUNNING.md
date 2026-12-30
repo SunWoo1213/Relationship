@@ -265,12 +265,13 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8000/briefings
 BRIEFING_SCHEDULER_ENABLED=1 uvicorn app.main:create_app --factory --port 8000
 ```
 
-**켜 둔 채 두면 매분 돈다** — 대상 일정이 없으면 그 주기는 LLM 호출이 0회다(`select_due_schedules`가 빈 목록을 돌려주면 그걸로 끝). 대상이 있을 때만 일정 수만큼 LLM이 불린다. 여러 워커(프로세스)를 띄우면 그만큼 루프도 늘어난다 — `SKIP LOCKED`로 중복 브리핑은 막지만, **스위치는 한 프로세스에서만 켠다**(P9-infra 배포 시 주의).
+**켜 둔 채 두면 매분 돈다** — 대상이 되는 사용자가 없으면 그 주기는 로그 한 줄만 남기고 끝난다(LLM 호출 0회, DB 기록 0줄). 대상이 있을 때만 일정 수만큼 LLM이 불린다. 여러 워커(프로세스)를 띄우면 그만큼 루프도 늘어난다 — `SKIP LOCKED`로 중복 브리핑은 막지만, **스위치는 한 프로세스에서만 켠다**(P9-infra 배포 시 주의).
 
-**동작 확인법** — uvicorn 콘솔 자체는 성공 시 조용하다(예외가 나야 `logger.exception()`이 찍힌다). 확인은 DB와 trace로 한다:
+**동작 확인법** — 루프가 살아 있는지는 로그로, 만든 브리핑은 DB와 trace로 확인한다:
 
+- 루프는 돌 때마다 로그에 `"message": "briefing_loop"` 한 줄을 남긴다. `due_users`가 그 주기의 대상 사용자 수다(`--log-config app/log_config.json`으로 띄웠을 때 보인다).
 - `schedules.briefed_at`이 그 실행의 `now`로 채워졌는지 직접 조회한다.
-- `agent_traces`에서 `tool_name='briefing' AND step='briefing_run' AND output->>'trigger'='scheduler'`(주기 작업) 또는 `output->>'trigger'='manual'`(수동)로 그 실행의 `briefing_run` 1행을 찾고, 같은 `session_id`로 `step='briefing_compose'`(일정마다 1행 — 근거 `used_facts`/`excluded_facts`/`lines[].basis`/`suggestion.basis`·토큰 사용량) 또는 실패 시 `step='briefing_error'`(`stage`는 `briefing`\|`compose`\|`notify` 3종만 실제로 쓰인다)를 조회한다.
+- `agent_traces`에서 `tool_name='briefing' AND step='briefing_run' AND output->>'trigger'='scheduler'`(주기 작업. 대상이 있던 주기에만 남는다) 또는 `output->>'trigger'='manual'`(수동)로 그 실행의 `briefing_run` 1행을 찾고, 같은 `session_id`로 `step='briefing_compose'`(일정마다 1행 — 근거 `used_facts`/`excluded_facts`/`lines[].basis`/`suggestion.basis`·토큰 사용량) 또는 실패 시 `step='briefing_error'`(`stage`는 `briefing`\|`compose`\|`notify` 3종만 실제로 쓰인다)를 조회한다.
 
 **패턴·사실의 세 출처** — 브리핑 직전에 `detect_patterns`를 다시 불러 `pattern:*` 사실을 최신으로 만든다(브리핑 대상 인물만, 인물 카드의 낡은 패턴까지 지우지는 않는다 — P8 인계). 브리핑에는 `pattern:*`와 `FACT_KEYS` 9종만 쓰고, 그 밖의 옛 자유 키(`소속`·`직장`·`이직` 등)는 브리핑 요약에서 빠지고 trace의 `excluded_facts`에만 남는다(삭제·수정하지 않는다).
 
@@ -407,7 +408,7 @@ curl -sS http://localhost:<포트>/api/health                                   
 docker compose -f docker-compose.prod.yml down                                    # -v 는 쓰지 않는다(security §4)
 ```
 
-필수 변수 이름: `POSTGRES_USER`·`POSTGRES_PASSWORD`·`POSTGRES_DB`·`SITE_ADDRESS`(Caddy 호스트명; 로컬 스모크는 `:80`). `DATABASE_URL` 은 compose 가 비밀번호 없는 값으로 덮어쓰고 비밀번호는 `POSTGRES_PASSWORD` 로 채운다(결정 O) — `.env` 에 넣지 않는다. `OPENAI_API_KEY` 가 없으면 브리핑 1분 루프가 매분 예외만 남긴다. 서버 절차 전체는 `docs/user-setup/11-ec2-minimal-deploy.md`, 종료는 `12-shutdown.md`. 로컬 스모크 증거는 `docs/wiki/packages/P9-infra/evidence/*-u1-smoke-*.txt`.
+필수 변수 이름: `POSTGRES_USER`·`POSTGRES_PASSWORD`·`POSTGRES_DB`·`SITE_ADDRESS`(Caddy 호스트명; 로컬 스모크는 `:80`). `DATABASE_URL` 은 compose 가 비밀번호 없는 값으로 덮어쓰고 비밀번호는 `POSTGRES_PASSWORD` 로 채운다(결정 O) — `.env` 에 넣지 않는다. `OPENAI_API_KEY` 가 없으면 브리핑할 일정이 있는 주기마다 예외가 로그에 남는다. 서버 절차 전체는 `docs/user-setup/11-ec2-minimal-deploy.md`, 종료는 `12-shutdown.md`. 로컬 스모크 증거는 `docs/wiki/packages/P9-infra/evidence/*-u1-smoke-*.txt`.
 
 ### 평가 데이터셋(파일럿 40건)
 
