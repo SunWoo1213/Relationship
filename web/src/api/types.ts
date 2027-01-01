@@ -54,6 +54,7 @@ export interface ChatHistoryItemOut {
   content: string
   question_id: number | null
   created_at: IsoDateTime
+  turn?: TurnOut | null
 }
 
 // --- 채팅 · 답변 (POST /chat, POST /answers/{question_id}) ---
@@ -76,10 +77,17 @@ export interface ChatPendingQuestionOut {
   options: string[]
 }
 
+export interface TurnOut {
+  key: string
+  status: 'queued' | 'running' | 'done' | 'failed'
+  error: 'ai_unavailable' | 'turn_failed' | 'busy' | 'internal_error' | 'gave_up' | null
+}
+
 export interface ChatOut {
-  reply: string
+  turn: TurnOut
+  reply: string | null
   session_id: string
-  stored: StoredOut
+  stored: StoredOut | null
   pending_question: ChatPendingQuestionOut | null
   stop_reason: string | null
   trace_ids: number[]

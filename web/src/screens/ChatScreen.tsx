@@ -29,6 +29,7 @@ export const NOTICE = {
   restoreFailed: '이전에 남은 질문을 불러오지 못했어요.',
   historyFailed: '이전 대화를 불러오지 못했어요.',
   personsLink: '인물 카드 보기',
+  turnFailed: '지금은 기억하지 못했어요. 잠시 뒤 다시 말씀해 주세요.',
 } as const
 
 /** 입력창 자동 높이의 상한(px). */
@@ -61,8 +62,8 @@ function mayHaveBeenSaved(error: unknown): boolean {
   return isServerFailure(error) && (error as ApiError).code !== 'busy'
 }
 
-function hasStored(stored: StoredOut): boolean {
-  return stored.persons > 0 || stored.events > 0
+function hasStored(stored: StoredOut | null): boolean {
+  return stored !== null && (stored.persons > 0 || stored.events > 0)
 }
 
 function toQuestion(q: ChatPendingQuestionOut): QuestionState {
@@ -182,9 +183,12 @@ export default function ChatScreen() {
       const pendingList = pending.status === 'fulfilled' ? pending.value : []
       const byId = new Map(pendingList.map((q) => [q.question_id, q]))
       const attached = new Set<number>()
-      const fromHistory = (history.status === 'fulfilled' ? history.value : []).map<Message>((item) =>
-        toHistoryMessage(item, byId, attached, newKey()),
-      )
+      const fromHistory = (history.status === 'fulfilled' ? history.value : []).flatMap<Message>((item) => {
+        const message = toHistoryMessage(item, byId, attached, newKey())
+        return item.turn?.status === 'failed'
+          ? [message, { key: newKey(), role: 'bot', text: NOTICE.turnFailed }]
+          : [message]
+      })
       setMessages((prev) => {
         const have = new Set(prev.flatMap((m) => (m.question ? [m.question.id] : [])))
         const restored = pendingList
@@ -250,15 +254,15 @@ export default function ChatScreen() {
     setSending(true)
     setWaiting((n) => n + 1)
     try {
-      const out = await postChat(text)
+      const out = await postChat(text, crypto.randomUUID())
       savedUtterances.current.push(text)
-      if (out.stored.persons > 0) notifyPersonsChanged()
+      if (out.stored && out.stored.persons > 0) notifyPersonsChanged()
       setMessages((prev) => [
         ...prev,
         {
           key: newKey(),
           role: 'bot',
-          text: out.reply,
+          text: out.reply ?? NOTICE.turnFailed,
           question: out.pending_question ? toQuestion(out.pending_question) : undefined,
           link: hasStored(out.stored),
         },

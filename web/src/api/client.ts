@@ -51,6 +51,7 @@ export interface RequestOptions {
   method?: 'GET' | 'POST' | 'DELETE'
   /** JSON 으로 직렬화해 보낸다. */
   body?: unknown
+  headers?: Record<string, string>
   signal?: AbortSignal
   /**
    * 401 을 받았을 때 전역 "로그아웃됨" 신호를 올릴지(기본 true). 로그인·`/auth/me`·로그아웃은 401 이
@@ -97,7 +98,7 @@ function readErrorCode(body: unknown): string | null {
 }
 
 export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string> = { ...options.headers }
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
 
   const response = await fetch(`${API_BASE}${path}`, {
@@ -131,10 +132,9 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
 
 // --- 채팅 (POST /chat · POST /answers/{id} · GET /questions/pending · GET /chat/history) ---
 
-/** 발화를 보낸다. 대화 세션은 서버가 로그인 계정에서 만든다 — 프론트는 세션 id 를 보내지도 보관하지도 않는다. */
-export function postChat(utterance: string): Promise<ChatOut> {
+export function postChat(utterance: string, key: string): Promise<ChatOut> {
   const body: ChatIn = { utterance }
-  return apiFetch<ChatOut>('/chat', { method: 'POST', body })
+  return apiFetch<ChatOut>('/chat', { method: 'POST', body, headers: { 'Idempotency-Key': key } })
 }
 
 /** 마운트 때 불러오는 대화 기록 개수 (P9b 결정 I). 서버가 오래된 것 → 최근 순으로 준다. */
