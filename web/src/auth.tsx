@@ -6,6 +6,7 @@ import { ApiError, getMe, logout, onNoticeRequired, onUnauthorized } from '@/api
 import type { MeOut } from '@/api/types'
 import { getCurrentPushEndpoint } from '@/push'
 import { clearLegacySessionId } from '@/session'
+import { clearUnsent } from '@/unsent'
 
 export type AuthState =
   | { status: 'loading' }
@@ -13,7 +14,7 @@ export type AuthState =
   /** `/auth/me` 가 401 도 200 도 아니다(서버 연결 실패·5xx) — 로그인 화면을 보이지 않고 다시 시도하게 한다. */
   | { status: 'error' }
   /** `noticeRequired` — CR-009 전송 고지 동의 필요. `true` 일 때만 전송 자리 세 곳을 잠그고 채팅 화면에 안내 영역을 둔다. */
-  | { status: 'user'; username: string; nickname: string; noticeRequired: boolean }
+  | { status: 'user'; id: string; username: string; nickname: string; noticeRequired: boolean }
 
 export interface AuthApi {
   state: AuthState
@@ -29,7 +30,7 @@ export interface AuthApi {
 
 /** `notice_required` 가 정확히 `true` 일 때만 잠금 대상이다(필드가 없거나 false 면 아니다). */
 function userState(me: MeOut): AuthState {
-  return { status: 'user', username: me.username, nickname: me.nickname, noticeRequired: me.notice_required === true }
+  return { status: 'user', id: me.id, username: me.username, nickname: me.nickname, noticeRequired: me.notice_required === true }
 }
 
 const AuthContext = createContext<AuthApi | null>(null)
@@ -48,6 +49,11 @@ export function useAuth(): AuthApi {
 export function useNoticeRequired(): boolean {
   const api = useContext(AuthContext)
   return api !== null && api.state.status === 'user' && api.state.noticeRequired
+}
+
+export function useAccountId(): string | null {
+  const state = useContext(AuthContext)?.state
+  return state?.status === 'user' ? state.id : null
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -71,6 +77,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     fetchMe()
   }, [fetchMe])
+
+  useEffect(() => {
+    if (state.status === 'anonymous') clearUnsent()
+  }, [state.status])
 
   // 로그인한 뒤 어떤 호출이든 401 을 받으면 관문으로.
   useEffect(

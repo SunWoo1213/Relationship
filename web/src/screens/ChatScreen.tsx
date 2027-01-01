@@ -7,13 +7,14 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState, type Keyboard
 import { SendIcon } from 'lucide-react'
 import { ApiError, getChatHistory, getPendingQuestions, isNoticeRequiredError } from '@/api/client'
 import type { ChatHistoryItemOut, ChatOut, ChatPendingQuestionOut, StoredOut, TurnOut } from '@/api/types'
-import { useNoticeRequired } from '@/auth'
+import { useAccountId, useNoticeRequired } from '@/auth'
 import NoticePanel, { NOTICE_LOCK_ID } from '@/components/NoticePanel'
 import { notifyPersonsChanged } from '@/components/PersonsProvider'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { HREF } from '@/routes'
 import { answerTo, NotDelivered, type SentMessage, type Start } from '@/turns'
+import { dropUnsent, keepUnsent, unsentOf } from '@/unsent'
 
 /** 프론트가 만드는 고정 안내 문장(오류·빈 상태). 서버 메시지가 아니다. */
 export const NOTICE = {
@@ -210,6 +211,7 @@ export default function ChatScreen() {
   const [notice, setNotice] = useState<string | null>(null)
   const [historyLoaded, setHistoryLoaded] = useState(false)
   const noticeLocked = useNoticeRequired()
+  const account = useAccountId()
   const sending = messages.some((m) => m.turn?.progress === 'sending' && m.turn.questionId === null)
   const nextKey = useRef(1)
   const leaving = useRef(new AbortController())
@@ -241,6 +243,7 @@ export default function ChatScreen() {
   useEffect(() => {
     const controller = new AbortController()
     leaving.current = controller
+    const unsent = unsentOf(account)
     Promise.allSettled([getChatHistory(), getPendingQuestions()]).then(([history, pending]) => {
       if (controller.signal.aborted) return
       const pendingList = pending.status === 'fulfilled' ? pending.value : []
@@ -252,14 +255,30 @@ export default function ChatScreen() {
           return !turn || !saidHere.current.has(turn.key)
         })
         .map((item) => toHistoryMessage(item, byId, attached, newKey()))
+      const received = new Set(fromHistory.map((m) => m.turn?.key))
+      const stillUnsent: SentMessage[] = []
+      for (const sent of unsent) {
+        const answerable = sent.questionId === null || byId.has(sent.questionId)
+        if (!received.has(sent.key) && answerable) stillUnsent.push(sent)
+        else if (received.has(sent.key) || pending.status === 'fulfilled') dropUnsent(sent.key)
+      }
       setMessages((prev) => {
         const have = new Set(prev.flatMap((m) => (m.question ? [m.question.id] : [])))
         const restored = pendingList
           .filter((q) => !attached.has(q.question_id) && !have.has(q.question_id))
           .map<Message>((q) => ({ key: newKey(), role: 'bot', text: q.question, question: toQuestion(q) }))
-        const head = [...restored, ...fromHistory]
+        const notYetSent = stillUnsent.map<Message>(({ key, text, questionId }) => ({
+          key: newKey(),
+          role: 'user',
+          text,
+          turn: { key, questionId, progress: 'unsent' },
+        }))
+        const head = [...restored, ...fromHistory, ...notYetSent]
         return head.length ? [...head, ...prev] : prev
       })
+      for (const { text, questionId } of stillUnsent) {
+        if (questionId !== null) patchQuestion(questionId, { selected: text })
+      }
       for (const { text, turn } of fromHistory) {
         if (turn?.progress === 'answering') resume({ key: turn.key, text, questionId: turn.questionId })
       }
@@ -268,7 +287,7 @@ export default function ChatScreen() {
       else if (pending.status === 'rejected') setNotice(NOTICE.restoreFailed)
     })
     return () => controller.abort()
-  }, [])
+  }, [account, patchQuestion])
 
   const last = messages.at(-1)
   useEffect(() => {
@@ -306,6 +325,7 @@ export default function ChatScreen() {
   }
 
   function takeBack({ key, text, questionId }: SentMessage, error: ApiError) {
+    dropUnsent(key)
     setMessages((prev) => prev.filter((m) => m.turn?.key !== key))
     if (questionId === null) {
       setDraft((current) => (current === '' ? text : `${text}\n${current}`))
@@ -329,7 +349,11 @@ export default function ChatScreen() {
     const { signal } = leaving.current
     setProgress(sent.key, start === 'send' ? 'sending' : 'answering')
     try {
-      showAnswer(sent.key, await answerTo(sent, start, signal, () => setProgress(sent.key, 'answering')))
+      const out = await answerTo(sent, start, signal, () => {
+        dropUnsent(sent.key)
+        setProgress(sent.key, 'answering')
+      })
+      showAnswer(sent.key, out)
     } catch (error) {
       if (signal.aborted || (error instanceof ApiError && error.status === 401)) return
       if (error instanceof NotDelivered) setProgress(sent.key, 'unsent')
@@ -347,6 +371,7 @@ export default function ChatScreen() {
   function say(text: string, questionId: number | null) {
     const sent: SentMessage = { key: crypto.randomUUID(), text, questionId }
     saidHere.current.add(sent.key)
+    keepUnsent(account, sent)
     setNotice(null)
     setMessages((prev) => [
       ...prev,
