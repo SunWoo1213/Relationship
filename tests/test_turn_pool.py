@@ -13,7 +13,7 @@ from app.settings import LIMITS
 from app.turns import TurnPool
 
 
-def test_turns_never_use_more_database_connections_than_their_share():
+def test_turns_and_quick_work_together_never_use_more_database_connections_than_their_share():
     open_now, most = 0, 0
     counting = threading.Lock()
 
@@ -33,15 +33,16 @@ def test_turns_never_use_more_database_connections_than_their_share():
 
     async def crowd():
         pool = TurnPool()
-        await asyncio.gather(*(pool.run(sessions, work) for _ in range(LIMITS.turn_connections * 5)))
+        long_work = [asyncio.wrap_future(pool.start(sessions, work)) for _ in range(LIMITS.turn_connections * 5)]
+        await asyncio.gather(*long_work, *(pool.run(sessions, work) for _ in range(LIMITS.turn_connections * 5)))
 
     asyncio.run(crowd())
 
     assert most == LIMITS.turn_connections
 
 
-def test_a_turn_that_finds_every_thread_taken_is_told_the_server_is_busy(monkeypatch):
-    monkeypatch.setattr(turns, "LIMITS", LIMITS._replace(turn_threads=1))
+def test_a_request_that_finds_every_quick_thread_taken_is_told_the_server_is_busy(monkeypatch):
+    monkeypatch.setattr(turns, "LIMITS", LIMITS._replace(turn_quick_threads=1))
     monkeypatch.setattr("app.admission.LIMITS", LIMITS._replace(admission_wait_seconds=0.1))
     release = threading.Event()
 
