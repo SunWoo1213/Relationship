@@ -207,8 +207,8 @@ def test_push_dev_page_routes_are_the_only_other_exempt(monkeypatch):
 
 def test_every_api_route_declares_current_user_dependency():
     """401 이 실제 호출 없이도 구조로 보이게 -- 면제가 아닌 `APIRoute` 는 `current_user` 나,
-    같은 검사를 대화 전용 자리에서 하는 `turn_user` 를 의존한다."""
-    from app.api.deps import turn_user
+    같은 검사를 대화 전용 자리에서 하는 `turn_reader` 를 의존한다."""
+    from app.api.deps import turn_reader
     from app.auth.deps import current_user
 
     app = create_app()
@@ -221,7 +221,7 @@ def test_every_api_route_declares_current_user_dependency():
                 continue
 
             def _calls(dep) -> bool:
-                if dep.call in (current_user, turn_user):
+                if dep.call in (current_user, turn_reader):
                     return True
                 return any(_calls(sub) for sub in dep.dependencies)
 

@@ -6,7 +6,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from fastapi import Depends
+from fastapi import Depends, FastAPI
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
@@ -20,10 +20,10 @@ pytestmark = pytest.mark.usefixtures("db_engine")
 
 
 class Holding:
-    def __init__(self) -> None:
+    def __init__(self, app: FastAPI | None = None) -> None:
         self.release = threading.Event()
         self.inside = threading.Semaphore(0)
-        self.app = create_app()
+        self.app = app or create_app()
         self.app.add_api_route("/_hold", self._hold, methods=["GET"])
 
     def _hold(self, session: Session = Depends(get_session, scope="function")) -> None:

@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 import pytest
 
+from app import admission
 from app import turns as turn_pool
 from app.db.session import SessionLocal
 from app.settings import LIMITS
@@ -14,6 +15,7 @@ from tests.auth_helpers import committed_login
 from tests.chat_client import send
 from tests.job_helpers import rows
 from tests.live_server import cookie_header, serve
+from tests.test_admission import Holding
 from tests.test_chat_turns import ATE, Pause, answer_to, events, fail_with, status_url, turns_of
 from tests.test_promotion_after_chat import meal, propose, wait_until
 from tests.test_turn_cap import paused
@@ -108,3 +110,23 @@ def test_someone_waiting_for_an_answer_when_the_server_stops_is_told_to_ask_late
 
     assert (told.status_code, told.headers["Retry-After"]) == (202, "1")
     assert client.get(status_url(key)).json()["turn"]["status"] == "done"
+
+
+def test_an_answer_can_be_fetched_while_every_request_slot_is_taken(app, client, ai, people, monkeypatch):
+    monkeypatch.setattr(admission, "LIMITS", LIMITS._replace(request_slots=1, admission_wait_seconds=0.2))
+    admission.add_lanes(app)
+    key = uuid.uuid4()
+    send(client, ATE, key)
+    holding = Holding(app)
+
+    with serve(app, client.cookies) as http, ThreadPoolExecutor(1) as pool:
+        try:
+            pool.submit(http.get, "/_hold")
+            holding.wait_until_inside(1)
+            others = http.get("/persons")
+            fetched = http.get(status_url(key))
+        finally:
+            holding.release.set()
+
+    assert (others.status_code, fetched.status_code) == (503, 200)
+    assert fetched.json()["turn"]["status"] == "done"
