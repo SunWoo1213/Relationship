@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.admission import admit
 from app.config import sqlalchemy_url
+from app.outside import Sessions
 from app.settings import LIMITS
 
 _engine: Engine | None = None
@@ -114,3 +115,7 @@ def session_scope() -> Iterator[Session]:
         raise
     finally:
         session.close()
+
+
+def get_sessions() -> Sessions:
+    return session_scope
