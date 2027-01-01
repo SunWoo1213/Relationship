@@ -421,7 +421,7 @@ describe('오류 안내', () => {
 
 describe('보낸 말마다 번호를 붙이고, 답하지 못한 말을 알려 준다', () => {
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-  const turn = (status: 'running' | 'done' | 'failed', error: 'ai_unavailable' | null = null) => ({
+  const turn = (status: 'done' | 'failed', error: 'ai_unavailable' | null = null) => ({
     key: '3f2b8c1e-0000-4000-8000-000000000001',
     status,
     error,
@@ -527,19 +527,17 @@ describe('보낸 말마다 번호를 붙이고, 답하지 못한 말을 알려 �
             row(3, 'user', '실패한 말', turn('failed', 'ai_unavailable')),
             row(4, 'user', '저장된 말', turn('done')),
             row(5, 'assistant', '저장된 답', null),
-            row(6, 'user', '도는 중인 말', turn('running')),
           ]),
       }),
     )
     render(<ChatScreen />)
-    await screen.findByText('도는 중인 말')
+    await screen.findByText('저장된 답')
     expect(bubbles()).toEqual([
       ['user', '옛 말'],
       ['bot', '옛 답'],
       ['user', '실패한 말'],
       ['user', '저장된 말'],
       ['bot', '저장된 답'],
-      ['user', '도는 중인 말'],
     ])
     expect(screen.getAllByText(NOTICE.notAnswered)).toHaveLength(1)
     expect(screen.getByText('실패한 말').parentElement?.parentElement).toContainElement(screen.getByText(NOTICE.notAnswered))

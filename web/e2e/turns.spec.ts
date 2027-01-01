@@ -120,3 +120,26 @@ test('답하지 못한 말을 다시 시도하면 같은 열쇠로 /retry 만 �
   expect(api.callsTo('POST /api/chat')).toHaveLength(2)
   expectNoStrayRequests(api, baseURL!)
 })
+
+test('도는 중에 새로 고쳐도 손대지 않고 답이 온다', async ({ page, baseURL }) => {
+  await fixKeys(page)
+  let finished = false
+  let rows: unknown[] = []
+  const api = await open(page, baseURL!, {
+    'GET /api/chat/history?limit=50': () => ({ json: rows }),
+    'POST /api/chat': (call) => {
+      rows = [{ id: 1, role: 'user', content: '민수랑 저녁', question_id: null, created_at: '2027-01-01T09:00:00Z', turn: turn(keyOf(call), { status: 'running' }).turn }]
+      return running(keyOf(call), 202)
+    },
+    [`GET /api/chat/turns/${KEY}`]: (call) => (finished ? answer(keyOf(call), '기억했어요: 이벤트 1건.') : running(keyOf(call), 200)),
+  })
+  await say(page, '민수랑 저녁')
+  await expect(page.getByText('답을 만드는 중')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('답을 만드는 중')).toBeVisible()
+  finished = true
+  await expect(bubbles(page)).toContainText(['민수랑 저녁', '기억했어요: 이벤트 1건.'])
+  await expect(bubbles(page)).toHaveCount(2)
+  expect(api.callsTo('POST /api/chat')).toHaveLength(1)
+  expectNoStrayRequests(api, baseURL!)
+})

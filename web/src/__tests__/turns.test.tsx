@@ -45,6 +45,18 @@ const question = (id: number, options: string[], status = 'pending'): ChatPendin
   options,
 })
 
+const row = (id: number, role: 'user' | 'assistant', content: string, patch: object = {}) => ({
+  id,
+  role,
+  content,
+  question_id: null,
+  created_at: '2027-01-01T00:00:00Z',
+  turn: null,
+  ...patch,
+})
+const said = (id: number, content: string, turn: Partial<TurnOut>, patch: object = {}) =>
+  row(id, 'user', content, { turn: { key: `k${id}`, status: 'done', error: null, retry_until: null, ...turn }, ...patch })
+
 let calls: Call[]
 
 function server(script: Record<string, Reply | Reply[]>) {
@@ -418,17 +430,12 @@ describe('답하지 못한 말', () => {
   })
 
   it('다시 연 화면에서 기한이 남은 말에만 단추가 있다', async () => {
-    const row = (id: number, content: string, retry_until: string) => ({
-      id,
-      role: 'user',
-      content,
-      question_id: null,
-      created_at: '2027-01-01T00:00:00Z',
-      turn: { key: `k${id}`, status: 'failed', error: 'busy', retry_until },
-    })
     server({
       'GET /chat/history?limit=50': () =>
-        json([row(1, '어제 말', '2027-01-01T11:59:59Z'), row(2, '오늘 말', '2027-01-01T12:00:01Z')]),
+        json([
+          said(1, '어제 말', { status: 'failed', retry_until: '2027-01-01T11:59:59Z' }),
+          said(2, '오늘 말', { status: 'failed', retry_until: '2027-01-01T12:00:01Z' }),
+        ]),
       'POST /chat/turns/retry': done('기억했어요'),
     })
     await open()
@@ -459,5 +466,97 @@ describe('답하지 못한 말', () => {
     expect(callsTo('POST /answers/3')).toHaveLength(1)
     expect(retries().map((call) => call.key)).toEqual([callsTo('POST /answers/3')[0].key])
     for (const name of ['가', '나']) expect(button(name)).toBeDisabled()
+  })
+})
+
+describe('다시 연 화면', () => {
+  const asked = (key: string) => callsTo('GET /chat/turns').filter((call) => call.key === key).length
+
+  it('아직 도는 말마다 물어보고, 답은 저마다 제 말 아래에 온다', async () => {
+    server({
+      'GET /chat/history?limit=50': () =>
+        json([
+          row(1, 'user', '옛 말'),
+          row(2, 'assistant', '옛 답'),
+          said(3, '실패한 말', { status: 'failed', retry_until: '2027-01-02T00:00:00Z' }),
+          said(4, '도는 말', { status: 'running' }),
+          said(5, '저장된 말', {}),
+          row(6, 'assistant', '저장된 답'),
+          said(7, '기다리는 말', { status: 'queued' }),
+        ]),
+      'GET /chat/turns': [running(), running(), done('도는 말의 답'), done('기다리는 말의 답')],
+    })
+    await open()
+    expect(screen.getAllByText(NOTICE.answering)).toHaveLength(2)
+    await pass(1000)
+
+    expect(bubbles()).toEqual([
+      ['user', '옛 말'],
+      ['bot', '옛 답'],
+      ['user', '실패한 말'],
+      ['user', '도는 말'],
+      ['bot', '도는 말의 답'],
+      ['user', '저장된 말'],
+      ['bot', '저장된 답'],
+      ['user', '기다리는 말'],
+      ['bot', '기다리는 말의 답'],
+    ])
+    await pass(60_000)
+    expect(['k3', 'k4', 'k5', 'k7'].map(asked)).toEqual([0, 2, 0, 2])
+    expect(calls.filter((call) => call.to.startsWith('POST'))).toEqual([])
+  })
+
+  it('도는 칩 답도 이어서 물어보고, 모르는 열쇠라면 그 질문에 다시 답한다', async () => {
+    server({
+      'GET /chat/history?limit=50': () =>
+        json([row(1, 'assistant', '질문 3', { question_id: 3 }), said(2, '가', { status: 'running' }, { question_id: 3 })]),
+      'GET /chat/turns': refused(404, 'not_found'),
+      'POST /answers/3': done('기억했어요'),
+    })
+    await open()
+    expect(bubbles()).toEqual([
+      ['bot', '질문 3'],
+      ['user', '가'],
+      ['bot', '기억했어요'],
+    ])
+    expect(callsTo('POST /answers/3').map((call) => [call.key, call.body])).toEqual([['k2', { answer: '가' }]])
+  })
+
+  it('답에 실려 온 질문을 이미 보이고 있었으면 답 아래로 옮기고 두 번 보이지 않는다', async () => {
+    server({
+      'GET /chat/history?limit=50': () => json([said(1, '민수랑 저녁', { status: 'running' })]),
+      'GET /questions/pending': () => json([question(9, ['친구', '직장'])]),
+      'GET /chat/turns': [running(), done('질문 9', { pending_question: question(9, ['친구', '직장']) })],
+    })
+    await open()
+    expect(screen.getByTestId('chips-9')).toBeInTheDocument()
+    await pass(1000)
+    expect(bubbles()).toEqual([
+      ['user', '민수랑 저녁'],
+      ['bot', '질문 9'],
+    ])
+    expect(screen.getAllByTestId('chips-9')).toHaveLength(1)
+  })
+
+  it.each([
+    ['도는 중', running(), { status: 'running' }, []],
+    ['끝남', done('기억했어요'), {}, [row(2, 'assistant', '기억했어요')]],
+  ] as const)('기록이 오기 전에 보낸 말(%s)이 기록에도 있으면 한 번만 보인다', async (_name, reply, status, rest) => {
+    let release: (rows: unknown[]) => void = () => {}
+    server({
+      'GET /chat/history?limit=50': () => new Promise<Response>((resolve) => (release = (rows) => resolve(json(rows)))),
+      'POST /chat': reply,
+      'GET /chat/turns': done('기억했어요'),
+    })
+    await open()
+    await say('민수랑 저녁')
+    const { key } = callsTo('POST /chat')[0]
+    release([row(0, 'user', '옛 말'), said(1, '민수랑 저녁', { key, ...status }), ...rest])
+    await pass(1000)
+    expect(bubbles()).toEqual([
+      ['user', '옛 말'],
+      ['user', '민수랑 저녁'],
+      ['bot', '기억했어요'],
+    ])
   })
 })
