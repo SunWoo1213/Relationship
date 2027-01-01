@@ -261,6 +261,8 @@ class ServiceLimits(NamedTuple):
     turn_threads: int = 64
     turn_lock_wait_ms: int = 50
     turn_lease_seconds: int = 120
+    turn_max_tries: int = 3
+    turn_orphan_seconds: int = 5
     turn_poll_seconds: float = 0.5
     turn_retry_window_hours: int = 24
     admission_wait_seconds: float = 30.0

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -13,6 +14,8 @@ from app.agent import TurnResult
 from app.chat.history import append
 from app.db.models import Turn
 from app.settings import LIMITS, PRIVACY_NOTICE_VERSION
+
+logger = logging.getLogger(__name__)
 
 
 class TurnLost(Exception):
@@ -31,6 +34,7 @@ class RetryExpired(Exception):
 class ClaimedTurn:
     id: int
     attempt: int
+    tries: int
     user_id: str
     received_at: datetime
     utterance: str
@@ -100,11 +104,42 @@ def claim(session: Session, user_id: str) -> ClaimedTurn | None:
             "  WHERE t.user_id = :u AND t.status = 'queued'"
             "  AND NOT EXISTS (SELECT 1 FROM turns r WHERE r.user_id = t.user_id AND r.status = 'running')"
             "  ORDER BY t.id LIMIT 1 FOR UPDATE OF t)"
-            " RETURNING turns.id, turns.attempt, turns.user_id, turns.received_at, m.content"
+            " RETURNING turns.id, turns.attempt, turns.tries, turns.user_id, turns.received_at, m.content"
         ),
         {"lease": LIMITS.turn_lease_seconds, "notice": PRIVACY_NOTICE_VERSION, "u": user_id},
     ).one_or_none()
     return None if row is None else ClaimedTurn(*row)
+
+
+def take_back_expired(session: Session, user_id: str | None = None) -> None:
+    taken_back = session.execute(
+        text(
+            "UPDATE turns SET lease_until = NULL,"
+            " status = CASE WHEN tries < :most THEN 'queued' ELSE 'failed' END,"
+            " error_code = CASE WHEN tries < :most THEN NULL ELSE 'gave_up' END,"
+            " finished_at = CASE WHEN tries < :most THEN NULL ELSE clock_timestamp() END"
+            " WHERE status = 'running' AND lease_until < clock_timestamp()"
+            " AND user_id = coalesce(:u, user_id)"
+            " RETURNING id, attempt, status"
+        ),
+        {"most": LIMITS.turn_max_tries, "u": user_id},
+    ).all()
+    for turn_id, attempt, status in taken_back:
+        fields = {"turn_id": turn_id, "attempt": attempt, "status": status}
+        logger.warning("turn_lease_expired", extra={"fields": fields})
+
+
+def account_nobody_serves(session: Session) -> str | None:
+    return session.execute(
+        text(
+            "SELECT t.user_id FROM turns t"
+            " JOIN users u ON u.id = t.user_id AND u.privacy_notice_version >= :notice"
+            " WHERE t.status = 'queued' AND t.queued_at < clock_timestamp() - make_interval(secs => :patience)"
+            " AND NOT EXISTS (SELECT 1 FROM turns r WHERE r.user_id = t.user_id AND r.status = 'running')"
+            " ORDER BY t.queued_at, t.id LIMIT 1"
+        ),
+        {"notice": PRIVACY_NOTICE_VERSION, "patience": LIMITS.turn_orphan_seconds},
+    ).scalar_one_or_none()
 
 
 def _change_mine(session: Session, turn: ClaimedTurn, **changes: Any) -> None:
@@ -144,6 +179,10 @@ def finish(session: Session, turn: ClaimedTurn, done: TurnResult) -> None:
             "turn_id": turn.id,
         },
     )
+
+
+def requeue(session: Session, turn: ClaimedTurn) -> None:
+    _change_mine(session, turn, status="queued", lease_until=None)
 
 
 def fail(session: Session, turn: ClaimedTurn, error_code: str) -> None:

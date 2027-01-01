@@ -19,6 +19,7 @@ from app.er.types import JudgeUnavailable
 from app.jobs.store import lock_account
 from app.outside import Answers, Sessions, TooManyAsks
 from app.outside_ai import TURN_FAILURES, OutsideAi
+from app.settings import LIMITS
 from app.tools.context import TRACE_MAX_STRING, ToolContext
 from app.turns import replay_turn
 
@@ -78,6 +79,9 @@ def _record_failure(turn: turns.ClaimedTurn, sessions: Sessions, error: Exceptio
     fields = {"step": "turn", "turn_id": turn.id, "attempt": turn.attempt, **reason(error)}
     logger.warning("step_failed", exc_info=error, extra={"fields": fields})
     with sessions() as session:
+        if lost_to_contention(error) and turn.tries < LIMITS.turn_max_tries:
+            turns.requeue(session, turn)
+            return
         turns.fail(session, turn, _error_code(error))
         if isinstance(error, TURN_FAILURES):
             trace_failure(session, chat_session_id(turn.user_id), turn.utterance, error)
@@ -95,12 +99,23 @@ def run(turn: turns.ClaimedTurn, sessions: Sessions, providers: Providers) -> No
         logger.warning("turn_lost", extra={"fields": {"turn_id": turn.id, "attempt": turn.attempt}})
 
 
-def run_next(user_id: str, sessions: Sessions, providers: Providers) -> bool:
+def _claim(user_id: str, sessions: Sessions) -> turns.ClaimedTurn | None:
     try:
         with sessions() as session:
-            turn = turns.claim(session, user_id)
+            turns.take_back_expired(session, user_id)
+            return turns.claim(session, user_id)
     except IntegrityError:
-        return False
+        return None
+
+
+def claim_abandoned(sessions: Sessions) -> turns.ClaimedTurn | None:
+    with sessions() as session:
+        user_id = turns.account_nobody_serves(session)
+    return _claim(user_id, sessions) if user_id else None
+
+
+def run_next(user_id: str, sessions: Sessions, providers: Providers) -> bool:
+    turn = _claim(user_id, sessions)
     if turn is None:
         return False
     run(turn, sessions, providers)

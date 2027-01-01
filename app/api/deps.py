@@ -36,13 +36,13 @@ commit 하지 않는다(01-plan 결정 2) -- 트랜잭션 경계는 이 의존�
 
 `get_proposer()`/`get_judge()`/`get_embedder()` 는 `POST /chat` 이
 `run_turn()`/`build_chat_ctx()` 에 넘길 인식/판정/임베딩 공급자를 고르는
-FastAPI 의존성이다 -- 운영 경로는 각각 `None`/`None`/`_embedder_from_env()`
+FastAPI 의존성이다 -- 운영 경로는 각각 `None`/`None`/`embedder_from_env()`
 를 돌려줘 `run_turn`/ER 이 `proposer_from_env()`/`judge_from_env()` 를
 쓰고, 채팅 ctx 는 키가 있으면 실제 임베더를 쓰게 한다. 테스트는
 `app.dependency_overrides` 로 `FakeProposer`/`FakeJudge`/`fake_embedder`
 를 주입해 네트워크 0 으로 돈다(`get_session` 오버라이드와 같은 관례, P2
 결정 13) -- **U6 추가 수정(사용자 승인)**: `build_chat_ctx()` 가 내부에서
-직접 `_embedder_from_env()` 를 부르면 테스트가 주입한 `fake_embedder` 가
+직접 `embedder_from_env()` 를 부르면 테스트가 주입한 `fake_embedder` 가
 쓰이지 않고(운영 키가 없는 개발 환경에서는 `embedder=None` 이 되어 merge
 문턱을 넘지 못해 되묻기로 빠지고), 반대로 키가 있는 환경에서는 테스트가
 실제 OpenAI 를 부르게 된다(네트워크 0 위반). `get_embedder()` 를 별도
@@ -93,7 +93,6 @@ FastAPI 의존성이다 -- 운영 경로는 각각 `None`/`None`/`_embedder_from
 
 from __future__ import annotations
 
-import os
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -109,7 +108,7 @@ from app.chat.work import Providers
 from app.db.models import PendingQuestion, User
 from app.db.session import RequestSession, get_sessions
 from app.db.session import get_session as get_session
-from app.embedding import EmbedderCallable, EmbeddingProvider, OpenAIEmbeddingProvider
+from app.embedding import EmbedderCallable, EmbeddingProvider, embedder_from_env
 from app.er import Judge
 from app.outside import Sessions
 from app.push.notifier import notifier_from_env
@@ -196,15 +195,6 @@ def load_resume_input(session: Session, question_id: int) -> ResumeInput:
 # U6 -- `POST /chat` 세션 귀속(결정 I) + `ToolContext` 조립 + 테스트용 오버라이드 지점
 # ---------------------------------------------------------------------------
 
-def _embedder_from_env() -> EmbeddingProvider | None:
-    """`OPENAI_API_KEY` 가 있으면 실제 임베더(`OpenAIEmbeddingProvider`)를,
-    없으면 `None` 을 돌려준다(R-15 -- 조용한 미검출을 트레이드오프로 받되
-    숨기지 않는다, 모듈 docstring 참고)."""
-    if not os.environ.get("OPENAI_API_KEY"):
-        return None
-    return OpenAIEmbeddingProvider()
-
-
 def build_chat_ctx(
     session: Session,
     user: User,
@@ -236,14 +226,7 @@ def get_judge() -> Judge | None:
 
 
 def get_embedder() -> EmbeddingProvider | None:
-    """`POST /chat` 이 `build_chat_ctx()` 에 넘길 임베더(U6 추가 수정,
-    사용자 승인). 운영 경로는 `_embedder_from_env()` 그대로(R-15 -- 키가
-    없으면 `None`). 테스트는 `app.dependency_overrides[get_embedder]` 로
-    `fake_embedder`(`tests/conftest.py`)를 주입해, 개발 환경에 키가
-    없어도 merge 문턱을 넘는 시나리오를 재현하고, 키가 있는 환경에서도
-    실제 OpenAI 호출 없이 네트워크 0 으로 돈다(`get_proposer()`/
-    `get_judge()` 와 같은 관례)."""
-    return _embedder_from_env()
+    return embedder_from_env()
 
 
 def get_providers(

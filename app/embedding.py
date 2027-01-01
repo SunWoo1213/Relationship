@@ -173,3 +173,7 @@ class OpenAIEmbeddingProvider:
         client = self._get_client()
         resp = client.embeddings.create(model=self.model, input=list(texts))
         return [d.embedding for d in sorted(resp.data, key=lambda d: d.index)]
+
+
+def embedder_from_env() -> EmbeddingProvider | None:
+    return OpenAIEmbeddingProvider() if os.environ.get("OPENAI_API_KEY") else None
