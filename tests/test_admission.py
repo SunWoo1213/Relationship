@@ -80,7 +80,7 @@ def test_health_answers_while_every_request_slot_is_taken():
 
 
 def test_a_request_that_waits_too_long_for_a_slot_is_answered_busy(monkeypatch):
-    one_slot = LIMITS._replace(db_max_overflow=0, db_pool_size=3, admission_wait_seconds=0.2)
+    one_slot = LIMITS._replace(request_slots=1, admission_wait_seconds=0.2)
     monkeypatch.setattr("app.admission.LIMITS", one_slot)
     holding = Holding()
 
@@ -100,10 +100,10 @@ def test_a_request_that_waits_too_long_for_a_slot_is_answered_busy(monkeypatch):
     assert after.status_code == 200
 
 
-def test_the_pool_has_a_connection_for_every_slot_and_the_background_work(monkeypatch):
+def test_the_pool_has_a_connection_for_every_slot_every_turn_and_the_background_work(monkeypatch):
     monkeypatch.setattr(session_module, "_engine", None)
     engine: Engine = session_module.get_engine()
-    wanted = LIMITS.request_slots + LIMITS.db_reserved_connections
+    wanted = LIMITS.request_slots + LIMITS.turn_connections + LIMITS.db_reserved_connections
 
     try:
         connections = [engine.connect() for _ in range(wanted)]
