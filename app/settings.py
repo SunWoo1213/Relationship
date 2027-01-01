@@ -257,6 +257,7 @@ class ServiceLimits(NamedTuple):
     db_pool_size: int = 5
     db_reserved_connections: int = 2
     request_slots: int = 15
+    turn_answer_wait_seconds: float = 25.0
     turn_connections: int = 4
     turn_threads: int = 64
     turn_lock_wait_ms: int = 50

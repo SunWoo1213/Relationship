@@ -111,14 +111,18 @@ async def _answer(
         return work.run_next(user_id, seated, providers) and work.someone_waits(user_id, seated)
 
     shown = await pool.run(sessions, look)
-    while _is_open(shown):
-        running = pool.start(sessions, run_next)
-        if not wait:
-            break
-        await asyncio.wait([asyncio.wrap_future(running)])
+    try:
+        async with asyncio.timeout(LIMITS.turn_answer_wait_seconds):
+            while _is_open(shown):
+                running = pool.start(sessions, run_next)
+                if not wait:
+                    break
+                await asyncio.wait([asyncio.wrap_future(running)])
+                shown = await pool.run(sessions, look)
+                if _is_open(shown):
+                    await asyncio.sleep(LIMITS.turn_poll_seconds)
+    except TimeoutError:
         shown = await pool.run(sessions, look)
-        if _is_open(shown):
-            await asyncio.sleep(LIMITS.turn_poll_seconds)
     return shown
 
 
