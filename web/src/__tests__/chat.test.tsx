@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatScreen, { NOTICE } from '@/screens/ChatScreen'
 import { SESSION_STORAGE_KEY } from '@/session'
-import type { AnswerOut, ChatOut, ChatPendingQuestionOut } from '@/api/types'
+import type { ChatOut, ChatPendingQuestionOut } from '@/api/types'
 
 type Handler = (url: string, init: RequestInit) => Response | Promise<Response>
 
@@ -35,19 +35,6 @@ function chatOut(patch: Partial<ChatOut> = {}): ChatOut {
     turn: { key: '3f2b8c1e-0000-4000-8000-000000000001', status: 'done', error: null },
     reply: '응답입니다',
     session_id: 'sess-1',
-    stored: NO_STORE,
-    pending_question: null,
-    stop_reason: null,
-    trace_ids: [],
-    ...patch,
-  }
-}
-
-function answerOut(patch: Partial<AnswerOut> = {}): AnswerOut {
-  return {
-    question_id: 7,
-    status: 'answered',
-    reply: '답을 반영했습니다',
     stored: NO_STORE,
     pending_question: null,
     stop_reason: null,
@@ -320,7 +307,7 @@ describe('확인 칩 (결정 E)', () => {
     const fetchFn = install(
       routerWith({
         '/api/chat': () => json(chatOut({ pending_question: pq(7, OPTIONS) })),
-        '/api/answers/7': () => json(answerOut()),
+        '/api/answers/7': () => json(chatOut()),
       }),
     )
     render(<ChatScreen />)
@@ -353,7 +340,7 @@ describe('확인 칩 (결정 E)', () => {
       routerWith({
         '/api/chat': () => json(chatOut({ reply: '첫 질문', pending_question: pq(7, ['예', '아니오']) })),
         '/api/answers/7': () =>
-          json(answerOut({ reply: '이어지는 응답', pending_question: pq(8, ['오늘', '내일', '모레'], '언제인가요') })),
+          json(chatOut({ reply: '이어지는 응답', pending_question: pq(8, ['오늘', '내일', '모레'], '언제인가요') })),
       }),
     )
     render(<ChatScreen />)
@@ -512,6 +499,48 @@ describe('보낸 말마다 번호를 붙이고, 답하지 못한 말을 알려 �
       ['user', '다시 민수랑 저녁'],
       ['bot', '이제 됩니다'],
     ])
+  })
+
+  it('칩 하나에도 UUID 하나를 보낸다', async () => {
+    const fetchFn = install(
+      routerWith({
+        '/api/questions/pending': () => json([pq(3, ['가', '나']), pq(4, ['다', '라'])]),
+        '/api/answers/3': () => json(chatOut()),
+        '/api/answers/4': () => json(chatOut()),
+      }),
+    )
+    render(<ChatScreen />)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '가' }))
+    await user.click(screen.getByRole('button', { name: '다' }))
+    await waitFor(() => expect(screen.getAllByText('응답입니다')).toHaveLength(2))
+
+    const keys = ['/api/answers/3', '/api/answers/4'].flatMap((path) =>
+      callsTo(fetchFn, path).map((call) => headersOf(call)['Idempotency-Key']),
+    )
+    expect(keys).toEqual([expect.stringMatching(UUID), expect.stringMatching(UUID)])
+    expect(keys[0]).not.toBe(keys[1])
+  })
+
+  it('칩 답을 처리하지 못하면 알리고, 고른 칩은 잠긴 채 남아 다시 보내지 않는다', async () => {
+    const fetchFn = install(
+      routerWith({
+        '/api/questions/pending': () => json([pq(3, ['가', '나'])]),
+        '/api/answers/3': () =>
+          json(chatOut({ turn: turn('failed', 'ai_unavailable'), reply: null, stored: null })),
+      }),
+    )
+    render(<ChatScreen />)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '가' }))
+    await screen.findByText(NOTICE.turnFailed)
+    await user.click(screen.getByRole('button', { name: '가' }))
+
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('link', { name: NOTICE.personsLink })).toBeNull()
+    expect(screen.getByRole('button', { name: '가' })).toHaveAttribute('aria-pressed', 'true')
+    for (const name of ['가', '나']) expect(screen.getByRole('button', { name })).toBeDisabled()
+    expect(callsTo(fetchFn, '/api/answers/3')).toHaveLength(1)
   })
 
   it('다시 열어도 답하지 못한 말 아래에만 알림이 보인다', async () => {

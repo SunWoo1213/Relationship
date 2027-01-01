@@ -17,7 +17,7 @@ const ME = { id: 'u-e2e', username: 'e2e_user', nickname: '이투이' }
 const stored0 = { persons: 0, events: 0, schedules: 0 }
 const Q3 = { question_id: 3, status: 'pending', kind: 'identity', question: '어떤 관계인가요?', options: ['직장', '친구'] }
 const CHAT_OK = { json: { reply: '기록했어요.', session_id: 's-1', stored: stored0, pending_question: null, stop_reason: null, trace_ids: [1] } }
-const ANSWER_OK = { json: { question_id: 3, status: 'answered', reply: '친구로 기록했어요.', stored: stored0, pending_question: null, stop_reason: null, trace_ids: [2] } }
+const ANSWER_OK = { json: { turn: { key: '3f2b8c1e-0000-4000-8000-000000000001', status: 'done', error: null, retry_until: null }, reply: '친구로 기록했어요.', session_id: 's-1', stored: stored0, pending_question: null, stop_reason: null, trace_ids: [2] } }
 const RECORD = {
   schedule: { id: 2, title: '저녁 약속', scheduled_at: '2026-10-16T06:00:00Z' },
   person: { id: 3, display_name: '김팀장' },

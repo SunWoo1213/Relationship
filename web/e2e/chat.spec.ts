@@ -4,6 +4,8 @@ import { expect, test } from '@playwright/test'
 import { expectNoStrayRequests, freezeClock, installFakeApi, type ApiCall } from './fixtures.ts'
 
 const stored0 = { persons: 0, events: 0, schedules: 0 }
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const answered = { session_id: 's-1', stored: stored0, turn: { key: '3f2b8c1e-0000-4000-8000-000000000001', status: 'done', error: null, retry_until: null } }
 
 test('발화를 보내면 칩이 뜨고, 눌러 재개된 reply 가 보이며, 새로고침하면 남은 질문 칩이 복원된다', async ({ page, baseURL }) => {
   await freezeClock(page)
@@ -21,11 +23,11 @@ test('발화를 보내면 칩이 뜨고, 눌러 재개된 reply 가 보이며, �
     },
     'POST /api/answers/7': () => {
       pending = [q8]
-      return { json: { question_id: 7, status: 'answered', reply: '친구로 기록했어요.', stored: stored0, pending_question: q8, stop_reason: 'ask_user', trace_ids: [2] } }
+      return { json: { ...answered, reply: '친구로 기록했어요.', pending_question: q8, stop_reason: 'ask_user', trace_ids: [2] } }
     },
     'POST /api/answers/8': (_call: ApiCall) => {
       pending = []
-      return { json: { question_id: 8, status: 'answered', reply: '일정으로 저장했어요.', stored: stored0, pending_question: null, stop_reason: null, trace_ids: [3] } }
+      return { json: { ...answered, reply: '일정으로 저장했어요.', pending_question: null, stop_reason: null, trace_ids: [3] } }
     },
   })
 
@@ -68,9 +70,11 @@ test('발화를 보내면 칩이 뜨고, 눌러 재개된 reply 가 보이며, �
   expect(a7).toHaveLength(1)
   expect(a7[0].body).toEqual({ answer: '친구' })
   expect(a7[0].headers['x-session-id']).toBeUndefined()
+  expect(a7[0].headers['idempotency-key']).toMatch(UUID)
   const a8 = api.callsTo('POST /api/answers/8')
   expect(a8).toHaveLength(1)
   expect(a8[0].body).toEqual({ answer: '예' })
+  expect(a8[0].headers['idempotency-key']).toMatch(UUID)
   const restore = api.callsTo('GET /api/questions/pending').at(-1)!
   expect(restore.headers['x-session-id']).toBeUndefined()
 
