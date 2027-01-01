@@ -120,6 +120,7 @@ class TurnOut(BaseModel):
     key: UUID
     status: Literal["queued", "running", "done", "failed"]
     error: Literal["ai_unavailable", "turn_failed", "busy", "internal_error", "gave_up"] | None
+    retry_until: datetime | None
 
 
 class ChatOut(BaseModel):

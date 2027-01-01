@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -20,6 +20,10 @@ class TurnLost(Exception):
 
 
 class KeyReused(Exception):
+    pass
+
+
+class RetryExpired(Exception):
     pass
 
 
@@ -61,6 +65,27 @@ def find(session: Session, user_id: str, key: UUID) -> Turn | None:
 
 def by_id(session: Session, turn_ids: Collection[int | None]) -> dict[int, Turn]:
     return {turn.id: turn for turn in session.scalars(select(Turn).where(Turn.id.in_(turn_ids)))}
+
+
+def retry_until(turn: Turn) -> datetime | None:
+    if turn.status != "failed":
+        return None
+    return turn.received_at + timedelta(hours=LIMITS.turn_retry_window_hours)
+
+
+def retry(session: Session, user_id: str, key: UUID, now: datetime) -> bool:
+    turn = session.scalar(
+        select(Turn).where(Turn.user_id == user_id, Turn.request_key == key).with_for_update()
+    )
+    until = retry_until(turn) if turn else None
+    if turn is None or until is None:
+        return False
+    if now > until:
+        raise RetryExpired
+    turn.status, turn.tries = "queued", 0
+    turn.error_code = turn.finished_at = None
+    turn.queued_at = func.clock_timestamp()
+    return True
 
 
 def claim(session: Session, user_id: str) -> ClaimedTurn | None:

@@ -53,7 +53,14 @@ async def key_from_path(key: str) -> UUID:
 
 
 def _turn_out(turn: Turn) -> TurnOut:
-    return TurnOut.model_validate({"key": turn.request_key, "status": turn.status, "error": turn.error_code})
+    return TurnOut.model_validate(
+        {
+            "key": turn.request_key,
+            "status": turn.status,
+            "error": turn.error_code,
+            "retry_until": turns.retry_until(turn),
+        }
+    )
 
 
 def _question_out(session: Session, question_id: int | None) -> ChatPendingQuestionOut | None:
@@ -154,6 +161,28 @@ def read_turn(
     key: UUID = Depends(key_from_path),
 ) -> ChatOut:
     return _tell_when_to_look_again(response, _look(session, user.id, key), 200)
+
+
+@router.post("/chat/turns/{key}/retry", response_model=ChatOut, responses={202: {"model": ChatOut}})
+async def retry_turn(
+    response: Response,
+    received_at: datetime = Depends(get_received_at),
+    user: User = Depends(turn_user),
+    key: UUID = Depends(key_from_path),
+    pool: TurnPool = Depends(get_turn_pool),
+    sessions: Sessions = Depends(get_sessions),
+    providers: work.Providers = Depends(get_providers),
+) -> ChatOut:
+    def requeue(seated: Sessions) -> bool:
+        with seated() as session:
+            return turns.retry(session, user.id, key, received_at)
+
+    try:
+        is_queued = await pool.run(sessions, requeue)
+    except turns.RetryExpired:
+        raise HTTPException(409, {"code": "retry_expired"}) from None
+    shown = await _answer(pool, sessions, providers, user.id, key, wait=is_queued)
+    return _tell_when_to_look_again(response, shown, 202)
 
 
 @router.get("/chat/history", response_model=list[ChatHistoryItemOut])

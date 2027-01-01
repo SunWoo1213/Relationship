@@ -140,13 +140,15 @@ curl -X POST http://localhost:8000/chat \
   -d '{"utterance": "어제 민수랑 저녁 먹었어"}'
 ```
 
-기대 출력(요약): `{"turn": {"key": "...", "status": "done", "error": null}, "session_id": "...", "reply": "...", "stored": {"persons": 0, "events": 1, "schedules": 0}, "pending_question": null, "stop_reason": null}`(`stored` 는 그 턴에 실제로 늘어난 행 수 — 정수 3개. AI 가 답하지 못했으면 `turn.status` 가 `failed` 이고 `reply`·`stored` 는 `null`) — 인물이 처음 언급됐거나 동일 인물 여부가 애매하면 `pending_question`에 `question_id`·`options`가 함께 온다(확신도가 `T_merge` 미만이면 자동으로 합치지 않고 되묻는다).
+기대 출력(요약): `{"turn": {"key": "...", "status": "done", "error": null, "retry_until": null}, "session_id": "...", "reply": "...", "stored": {"persons": 0, "events": 1, "schedules": 0}, "pending_question": null, "stop_reason": null}`(`stored` 는 그 턴에 실제로 늘어난 행 수 — 정수 3개. AI 가 답하지 못했으면 `turn.status` 가 `failed` 이고 `reply`·`stored` 는 `null`) — 인물이 처음 언급됐거나 동일 인물 여부가 애매하면 `pending_question`에 `question_id`·`options`가 함께 온다(확신도가 `T_merge` 미만이면 자동으로 합치지 않고 되묻는다).
 
 `GET /chat/turns/{key}` 는 그 말이 어떻게 됐는지만 묻는다. AI 를 부르지 않고 아무것도 저장하지 않는다:
 
 ```bash
 curl http://localhost:8000/chat/turns/<보낸 키>
 ```
+
+실패한 말은 `POST /chat/turns/{key}/retry` 로만 다시 돌린다. 같은 키로 `POST /chat` 을 또 보내면 실패를 그대로 돌려준다. 받은 지 24시간(`turn.retry_until`)이 지나면 409 `retry_expired` 다.
 
 | `POST /chat` 의 상태 코드 | 의미 |
 |---|---|
