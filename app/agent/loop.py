@@ -140,7 +140,7 @@ ToolError` 를 잡아 `loop_record.output.failed[]` 에 담고 다음 제안으�
 (`_pending_calls_from`)와 기록 구간의 두 분기(질문을 새로 낼지, 건너뛸지)
 가 전부 이 함수를 부른다(R-12 "같은 검사를 두 자리에서 하지 않는다").
 
-**후보 시각 생성 규칙(M-2(i), 이 단위에서 정한다)**: `ctx.now()` 기준
+**후보 시각 생성 규칙(M-2(i), 이 단위에서 정한다)**: `ctx.said_at()` 기준
 내일·모레 저녁 7시(같은 tzinfo) 두 후보 + "모르겠어요"(`SCHEDULE_
 UNKNOWN_OPTION`). 발화 속 상대 날짜("다음 주 금요일" 등)를 다시 파싱하지
 않는다 -- `scheduled_at` 이 확정되지 않았다는 것은 이미 인식 단계(U2)가
@@ -152,9 +152,9 @@ UNKNOWN_OPTION`). 발화 속 상대 날짜("다음 주 금요일" 등)를 다시
 
 `_record_impl` 이 읽는 `now`(→ `_ask_schedule`/`_schedule_candidates`의
 기준 시각과 `_execute_call` 의 `occurred_at` 대체값으로 쓰인다)와
-`run_turn` 이 인식 프롬프트에 넘기는 `now` 는 모두 `ctx.now().astimezone(
+`run_turn` 이 인식 프롬프트에 넘기는 `now` 는 모두 `ctx.said_at().astimezone(
 user_timezone())` 로 사용자 시간대(`APP_TIMEZONE`, 기본 `Asia/Seoul`)를
-붙인 뒤 쓴다. `ctx.now()` 자체(UTC)와 DB 저장(`timestamptz`)은 그대로다
+붙인 뒤 쓴다. `ctx.said_at()` 자체(UTC)와 DB 저장(`timestamptz`)은 그대로다
 -- `astimezone()` 은 같은 절대 시각의 **표현**만 바꾸므로, `occurred_at`
 대체값으로 그대로 써도 저장되는 순간은 이전과 같다. 실제 값이 바뀌는
 자리는 (a) 인식 프롬프트의 `now` 문자열(칩·LLM 판단의 기준 벽시계 시각)과
@@ -924,7 +924,7 @@ def _record_impl(
     *,
     resume_byte_limit: int,
 ) -> RecordOutcome:
-    now = ctx.now().astimezone(user_timezone())
+    now = ctx.said_at().astimezone(user_timezone())
     accepted_execute = [a for a in verdict.accepted if a.bucket == BUCKET_EXECUTE]
     ctx = _with_new_aliases_embedded(ctx, proposal, accepted_execute, outcome)
     lock_account(ctx.session, ctx.user_id)
@@ -1071,7 +1071,7 @@ def run_turn(
     config: ERConfig | None = None,
     answerer: QueryAnswerer | None = None,
 ) -> TurnResult:
-    now = ctx.now().astimezone(user_timezone())
+    now = ctx.said_at().astimezone(user_timezone())
     active_proposer = proposer if proposer is not None else proposer_from_env()
 
     proposal = _propose(ctx, utterance, now, active_proposer)
@@ -1612,17 +1612,11 @@ def _resume_query_turn(
     answer: str,
     answerer: QueryAnswerer | None,
 ) -> TurnResult:
-    """P5b U5 -- 조회 턴 identity 되묻기에 대한 답을 받아 그 인물 카드로 답한다
-    (결정 G (a): 별칭 누적 0, 저장 0). 답이 `candidate_ids` 안이면 그 인물로
-    조회 턴 ③~⑥(`_query_finish`)을 재사용하고, 후보 밖(ER 거절 옵션)이면
-    FIX-035 의 new_person 후속 질문을 내지 않고 "기록 없음" 답으로 끝낸다.
-    이 재개 턴에는 새 ER 행이 없어 `resolutions[0]["er_trace_id"]` 는 None 이다."""
-
     utterance = context.get("utterance", "")
     mention = context.get("mention", "")
     candidate_ids = context.get("candidate_ids")
     candidate_ids = candidate_ids if isinstance(candidate_ids, dict) else {}
-    now = ctx.now().astimezone(user_timezone())
+    now = ctx.said_at().astimezone(user_timezone())
 
     card: Any | None = None
     person_id: int | None = None
