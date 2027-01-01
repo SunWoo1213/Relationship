@@ -1,17 +1,17 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.agent import Proposer, run_turn
+from app.agent import Proposer, ResumeInput, TurnResult, resume_turn, run_turn
 from app.agent.types import LOOP_TRACE_TOOL_NAME, STEP_LOOP_ERROR
 from app.ai_log import reason
 from app.chat import turns
 from app.chat.history import chat_session_id
-from app.db.models import AgentTrace
+from app.db.models import AgentTrace, PendingQuestion
 from app.db.session import lost_to_contention
 from app.embedding import EmbedderCallable, EmbeddingProvider
 from app.er import Judge
@@ -48,6 +48,23 @@ def trace_failure(session: Session, session_id: str, utterance: str, error: Exce
     return trace
 
 
+def load_resume_input(session: Session, question_id: int) -> ResumeInput:
+    question = session.get_one(PendingQuestion, question_id)
+    context = question.context if isinstance(question.context, dict) else {}
+    return ResumeInput(kind=question.kind, context=context, answer=question.answer or "")
+
+
+def _resume(ctx: ToolContext, question_id: int, ai: OutsideAi) -> TurnResult:
+    question = ctx.session.get_one(PendingQuestion, question_id)
+    return resume_turn(
+        replace(ctx, session_id=question.session_id),
+        load_resume_input(ctx.session, question_id),
+        question_id=question_id,
+        judge=ai,
+        answerer=ai,
+    )
+
+
 def _run(turn: turns.ClaimedTurn, sessions: Sessions, providers: Providers) -> None:
     def body(session: Session, answers: Answers) -> None:
         lock_account(session, turn.user_id)
@@ -59,7 +76,10 @@ def _run(turn: turns.ClaimedTurn, sessions: Sessions, providers: Providers) -> N
             embedder=ai.embed if providers.embedder else None,
             received_at=turn.received_at,
         )
-        done = run_turn(ctx, turn.utterance, proposer=ai, judge=ai, answerer=ai)
+        if turn.question_id is None:
+            done = run_turn(ctx, turn.utterance, proposer=ai, judge=ai, answerer=ai)
+        else:
+            done = _resume(ctx, turn.question_id, ai)
         turns.finish(session, turn, done)
 
     replay_turn(sessions, body, lambda session: turns.count_ai_call(session, turn))

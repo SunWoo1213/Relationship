@@ -1415,7 +1415,7 @@ def _query_finish(
 
 # ---------------------------------------------------------------------------
 # U7 -- resume_turn(): POST /answers/{question_id} 뒤 절반
-# (`app/api/deps.py::load_resume_input` 이 `PendingQuestion` 에서 값만 뽑아
+# (`app/chat/work.py::load_resume_input` 이 `PendingQuestion` 에서 값만 뽑아
 # 만든 `ResumeInput` 을 받는다 -- 이 파일은 그 ORM 을 직접 다루지 않는다,
 # 판정 표 23행)
 # ---------------------------------------------------------------------------

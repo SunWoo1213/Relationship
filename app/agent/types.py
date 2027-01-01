@@ -423,11 +423,10 @@ class PendingResume:
 
 @dataclass(frozen=True)
 class ResumeInput:
-    """`resume_turn(ctx, resume_input)` 의 두 번째 인자(U7). `app.api.deps
-    .load_resume_input`(U6/U7)이 `PendingQuestion` 행에서 `kind`·`context`
+    """`resume_turn(ctx, resume_input)` 의 두 번째 인자(U7). `app.chat.work
+    .load_resume_input` 이 `PendingQuestion` 행에서 `kind`·`context`·`answer`
     (저장된 `pending_questions.context`, `PendingResume` 를 담은
-    `"resume"` 키 포함)를 읽고, 라우트가 요청 본문의 답 문자열을 `answer`
-    로 더해 이 타입을 만든다 -- `app/agent/` 는 `PendingQuestion` ORM 을
+    `"resume"` 키 포함)를 읽어 이 타입을 만든다 -- `app/agent/` 는 `PendingQuestion` ORM 을
     직접 import 하지 않는다(판정 표 23행)."""
 
     kind: str

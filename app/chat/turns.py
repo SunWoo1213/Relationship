@@ -38,6 +38,7 @@ class ClaimedTurn:
     user_id: str
     received_at: datetime
     utterance: str
+    question_id: int | None
 
 
 def accept(session: Session, user_id: str, key: UUID, utterance: str, received_at: datetime) -> bool:
@@ -104,7 +105,8 @@ def claim(session: Session, user_id: str) -> ClaimedTurn | None:
             "  WHERE t.user_id = :u AND t.status = 'queued'"
             "  AND NOT EXISTS (SELECT 1 FROM turns r WHERE r.user_id = t.user_id AND r.status = 'running')"
             "  ORDER BY t.id LIMIT 1 FOR UPDATE OF t)"
-            " RETURNING turns.id, turns.attempt, turns.tries, turns.user_id, turns.received_at, m.content"
+            " RETURNING turns.id, turns.attempt, turns.tries, turns.user_id, turns.received_at, m.content,"
+            " turns.question_id"
         ),
         {"lease": LIMITS.turn_lease_seconds, "notice": PRIVACY_NOTICE_VERSION, "u": user_id},
     ).one_or_none()

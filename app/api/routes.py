@@ -91,7 +91,6 @@ from app.api.deps import (
     get_now,
     get_received_at,
     get_turn_pool,
-    load_resume_input,
     turn_user,
 )
 from app.api.schemas import (
@@ -123,7 +122,7 @@ from app.api.read import (
 from app.auth.deps import current_user, require_notice
 from app.briefing import BriefingComposer, Notifier, run_briefings
 from app.chat.history import append as append_chat_message
-from app.chat.work import trace_failure
+from app.chat.work import load_resume_input, trace_failure
 from app.db.models import User
 from app.db.session import RequestSession, get_sessions
 from app.embedding import EmbeddingProvider
