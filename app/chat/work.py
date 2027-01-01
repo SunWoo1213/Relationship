@@ -33,8 +33,8 @@ class Providers:
     embedder: EmbeddingProvider | EmbedderCallable | None
 
 
-def trace_failure(session: Session, session_id: str, utterance: str, error: Exception) -> AgentTrace:
-    trace = AgentTrace(
+def trace_failure(session: Session, session_id: str, utterance: str, error: Exception) -> None:
+    session.add(AgentTrace(
         session_id=session_id,
         step=STEP_LOOP_ERROR,
         tool_name=LOOP_TRACE_TOOL_NAME,
@@ -42,10 +42,7 @@ def trace_failure(session: Session, session_id: str, utterance: str, error: Exce
         output={"error": type(error).__name__, "message": str(error)[:TRACE_MAX_STRING]},
         tokens_in=0,
         tokens_out=0,
-    )
-    session.add(trace)
-    session.flush()
-    return trace
+    ))
 
 
 def load_resume_input(session: Session, question_id: int) -> ResumeInput:

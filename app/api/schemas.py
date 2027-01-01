@@ -14,19 +14,6 @@
 경계에서 그대로 반사할 뿐, 새 직렬화 규칙을 만들지 않는다. 라우트는
 `ChatOut.model_validate(turn.to_dict())` 로 옮긴다.
 
-## U7 추가분 -- `AnswerOut` 확장 (재개, R6·R7)
-
-`AnswerOut` 은 답 저장 결과(`question_id`·`status`, P2 그대로) **뒤에**
-`ChatOut` 과 같은 다섯 필드(`reply`·`stored`·`pending_question`·
-`stop_reason`·`trace_ids`)를 이어 붙인다 -- `resume_turn()` 이 돌려주는
-`TurnResult` 를 `ChatOut` 과 같은 방식으로 그대로 반사한다(같은 값을
-두 가지 모양으로 만들지 않는다). 이 확장은 **기존 응답 모양을 바꾼다**
--- `POST /answers/{question_id}` 는 이제 항상 재개까지 돈 결과를
-돌려주므로, `question_id`/`status` 두 필드만 보던 P2 시절의 응답과는
-다르다(`tests/test_api.py` 의 기존 단언은 이 확장에 맞춰 갱신했다 --
-단언을 없애지 않고 기대값만 넓혔다, 01-plan 리스크 절 "AnswerOut 확장은
-기존 테스트를 건드린다" 그대로).
-
 ## U6 추가분 -- `BriefingRunIn`/`BriefingRunOut` (P6-briefing `POST /briefings/run`)
 
 Refs: P6-briefing S3.6 R12 원칙9 -- U6. `app.briefing.types.
@@ -99,21 +86,6 @@ class ChatPendingQuestionOut(BaseModel):
     kind: str
     question: str
     options: list[str]
-
-
-class AnswerOut(BaseModel):
-    """`POST /answers/{question_id}` 응답. `question_id`/`status` 는 답
-    저장 자체의 결과(P2, 변경 없음)이고, 나머지 다섯 필드는 그 답으로
-    재개된 턴(`resume_turn()` 의 `TurnResult`)의 결과다(U7, 모듈 docstring
-    "U7 추가분" 참고) -- `ChatOut` 과 같은 다섯 필드를 그대로 쓴다."""
-
-    question_id: int
-    status: str
-    reply: str
-    stored: StoredOut
-    pending_question: ChatPendingQuestionOut | None = None
-    stop_reason: str | None = None
-    trace_ids: list[int] = Field(default_factory=list)
 
 
 class TurnOut(BaseModel):

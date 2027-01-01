@@ -61,7 +61,7 @@ trace 값의 절단 기준을 하나로 유지한다). 다만 S3.4 "비밀·전�
 (NOT NULL)를 더했고, `ask_user` 가 `ctx.user_id` 를 저장한다. 이제 `answer_question`·
 `list_pending` 은 `ctx.user_id` 소유 행만 본다 -- 남의 질문은 "없는 질문"과 같은
 `QuestionNotFound`(존재 여부 비노출)이고 그 행은 바뀌지 않는다(S3.4 답변 소유).
-`persons.py` 의 `confirmed_question_id` 확인(`_require_confirmation`)은 `build_ctx` 가
+`persons.py` 의 `confirmed_question_id` 확인(`_require_confirmation`)은 `answer_question` 이
 소유 검사를 끝낸 뒤에만 불리므로 따로 소유 조건을 두지 않는다.
 """
 

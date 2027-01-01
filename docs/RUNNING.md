@@ -116,21 +116,6 @@ docker compose -f docker-compose.prod.yml logs --no-log-prefix backend | grep <�
 
 오류 줄의 `error`에는 예외 종류와 코드 위치만 있다. 예외의 글은 채팅 내용이 섞일 수 있어 적지 않는다. `--log-config`를 빼고 띄우면 이 형식이 적용되지 않아 예외의 글이 그대로 콘솔에 찍힌다.
 
-`ask_user`가 저장한 질문에 답하는 예:
-
-```bash
-curl -X POST http://localhost:8000/answers/1 \
-  -H "Content-Type: application/json" \
-  -d '{"answer": "응, 기억해줘"}'
-```
-
-| 상태 코드| 의미 |
-|---|---|
-| 200<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 정상 저장 — `{"question_id": 1, "status": "answered"}` |
-| 404 | 그런 `question_id`가 없음 |
-| 409 | 이미 답했거나(already_answered) 24시간이 지나 만료됨(expired) |
-| 422 | 저장된 `options` 밖의 답, 요청 본문 형식 오류 |
-
 `POST /chat`으로 발화 한 건을 보내면 인식(LLM 1회로 `tool_calls` 제안) → 게이트(화이트리스트·인자 스키마·`person_id` 직접 지정 금지·개수 상한) → 해석(엔티티 해석 4단계) → 기록 → 응답이 그 요청 하나 안에서 돈다. 헤더 `Idempotency-Key`는 꼭 있어야 한다. 말 하나에 새 UUID 하나다. 같은 키로 다시 보내면 새로 저장하지 않고 그 말의 지금 상태를 돌려준다:
 
 ```bash
@@ -165,15 +150,25 @@ curl -X POST http://localhost:8000/chat -H "Content-Type: application/json" -H "
 
 기대 출력(요약): `{"session_id": "...", "reply": "기록된 사실을 재진술한 답 + 자세한 건 인물 화면에서 볼 수 있어요.", "stored": {"persons": 0, "events": 0, "schedules": 0}, "pending_question": null, "stop_reason": null}` — 기록에 없는 인물이면 `reply` 가 `"박선우"에 대한 기록이 없어요.` 이고 새 인물을 만들지 않는다. 후보가 애매하면 `pending_question`(identity)이 오고, `POST /answers/{id}` 로 고르면 그 인물 카드로 답한다(이때도 `stored` 는 전부 0).
 
-되묻기로 끝난 턴은 `POST /answers/{question_id}`로 이어받는다 — 답 저장(P2) 뒤 **같은 요청 안에서** 저장된 `context`로 해석 · 기록 · 응답을 재개한다(P2 시점에는 답 저장까지만 했다):
+되묻기로 끝난 턴은 `POST /answers/{question_id}`로 이어받는다. 칩 답도 말과 똑같이 턴 하나다. 답을 먼저 저장하고, 저장된 `context`로 해석 · 기록 · 응답을 이어 간다. 헤더 `Idempotency-Key`도 꼭 있어야 한다. 누를 때마다 새 UUID 하나다:
 
 ```bash
 curl -X POST http://localhost:8000/answers/1 \
   -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuidgen)" \
   -d '{"answer": "친구로 기억할게요"}'
 ```
 
-`AnswerOut`도 `ChatOut`과 같은 5필드(`session_id`·`reply`·`stored`·`pending_question`·`stop_reason`)를 돌려주므로, 재개 중 다른 언급이 다시 되물으면 새 `question_id`가 그대로 응답에 담겨 이어 답할 수 있다. 같은 `question_id`로 두 번째 `POST /answers`를 보내면 409(`already_answered`)다.
+답의 모양은 `POST /chat` 과 같다. 이어 가다가 다른 사람을 다시 되물으면 새 `question_id`가 `pending_question`에 온다. 상태를 묻는 것과 실패한 답을 다시 돌리는 것도 말과 같은 주소(`GET /chat/turns/{key}`, `POST /chat/turns/{key}/retry`)다. AI 가 실패해도 답은 저장된 채로 남는다. 그래서 새 키로 다시 누르면 409 이고, 다시 돌리려면 그 키로 retry 를 부른다.
+
+| `POST /answers/{question_id}` 의 상태 코드 | 의미 |
+|---|---|
+| 200 | 끝났다. `turn.status` 가 `done` 또는 `failed` |
+| 202 | 같은 키의 답이 아직 도는 중이다. `Retry-After` 초 뒤 `GET /chat/turns/{key}` |
+| 400 | `idempotency_key_missing` · `idempotency_key_invalid` |
+| 404 | 그런 질문이 없거나 내 질문이 아님 |
+| 409 | 다른 키로 이미 답했거나(`already_answered`) 24시간이 지나 만료됨(`expired`) |
+| 422 | 저장된 `options` 밖의 답(`invalid_value`), 같은 키를 다른 답·다른 질문·`/chat` 에 이미 씀(`idempotency_key_reused`), 요청 본문 형식 오류 |
 
 ### 엔티티 해석(ER) 실행법
 

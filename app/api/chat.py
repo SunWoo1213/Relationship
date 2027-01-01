@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
@@ -10,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_providers, get_received_at, get_turn_pool, turn_user
-from app.api.schemas import ChatHistoryItemOut, ChatIn, ChatOut, ChatPendingQuestionOut, TurnOut
+from app.api.schemas import AnswerIn, ChatHistoryItemOut, ChatIn, ChatOut, ChatPendingQuestionOut, TurnOut
 from app.auth.deps import current_user
 from app.chat import turns, work
 from app.chat.history import HISTORY_DEFAULT_LIMIT, HISTORY_MAX_LIMIT, chat_session_id, recent
@@ -130,6 +131,27 @@ def _tell_when_to_look_again(response: Response, shown: ChatOut, status_code: in
     return shown
 
 
+async def _accept_and_answer(
+    response: Response,
+    pool: TurnPool,
+    sessions: Sessions,
+    providers: work.Providers,
+    user_id: str,
+    key: UUID,
+    accept: Callable[[Session], bool],
+) -> ChatOut:
+    def accept_seated(seated: Sessions) -> bool:
+        with seated() as session:
+            return accept(session)
+
+    try:
+        is_new = await pool.run(sessions, accept_seated)
+    except turns.KeyReused:
+        raise HTTPException(422, {"code": "idempotency_key_reused"}) from None
+    shown = await _answer(pool, sessions, providers, user_id, key, wait=is_new)
+    return _tell_when_to_look_again(response, shown, 202)
+
+
 @router.post("/chat", response_model=ChatOut, responses={202: {"model": ChatOut}})
 async def chat(
     body: ChatIn,
@@ -141,16 +163,28 @@ async def chat(
     sessions: Sessions = Depends(get_sessions),
     providers: work.Providers = Depends(get_providers),
 ) -> ChatOut:
-    def accept(seated: Sessions) -> bool:
-        with seated() as session:
-            return turns.accept(session, user.id, key, body.utterance, received_at)
+    def accept(session: Session) -> bool:
+        return turns.accept(session, user.id, key, body.utterance, received_at)
 
-    try:
-        is_new = await pool.run(sessions, accept)
-    except turns.KeyReused:
-        raise HTTPException(422, {"code": "idempotency_key_reused"}) from None
-    shown = await _answer(pool, sessions, providers, user.id, key, wait=is_new)
-    return _tell_when_to_look_again(response, shown, 202)
+    return await _accept_and_answer(response, pool, sessions, providers, user.id, key, accept)
+
+
+@router.post("/answers/{question_id}", response_model=ChatOut, responses={202: {"model": ChatOut}})
+async def submit_answer(
+    question_id: int,
+    body: AnswerIn,
+    response: Response,
+    key: UUID = Depends(key_from_header),
+    received_at: datetime = Depends(get_received_at),
+    user: User = Depends(turn_user),
+    pool: TurnPool = Depends(get_turn_pool),
+    sessions: Sessions = Depends(get_sessions),
+    providers: work.Providers = Depends(get_providers),
+) -> ChatOut:
+    def accept(session: Session) -> bool:
+        return turns.accept_answer(session, user.id, key, question_id, body.answer, received_at)
+
+    return await _accept_and_answer(response, pool, sessions, providers, user.id, key, accept)
 
 
 @router.get("/chat/turns/{key}", response_model=ChatOut)

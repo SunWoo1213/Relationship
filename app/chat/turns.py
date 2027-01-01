@@ -12,8 +12,11 @@ from sqlalchemy.orm import Session
 
 from app.agent import TurnResult
 from app.chat.history import append
-from app.db.models import Turn
+from app.db.models import PendingQuestion, Turn
 from app.settings import LIMITS, PRIVACY_NOTICE_VERSION
+from app.tools.context import ToolContext
+from app.tools.questions import answer_question
+from app.tools.types import QuestionNotAnswerable, QuestionNotFound
 
 logger = logging.getLogger(__name__)
 
@@ -41,25 +44,56 @@ class ClaimedTurn:
     question_id: int | None
 
 
-def accept(session: Session, user_id: str, key: UUID, utterance: str, received_at: datetime) -> bool:
-    turn_id = session.execute(
+def _insert(
+    session: Session, user_id: str, key: UUID, received_at: datetime, question_id: int | None = None
+) -> int | None:
+    return session.execute(
         text(
-            "INSERT INTO turns (user_id, request_key, kind, received_at) VALUES (:u, :k, 'chat', :r)"
-            " ON CONFLICT DO NOTHING RETURNING id"
+            "INSERT INTO turns (user_id, request_key, kind, question_id, received_at)"
+            " VALUES (:u, :k, :kind, :q, :r) ON CONFLICT DO NOTHING RETURNING id"
         ),
-        {"u": user_id, "k": key, "r": received_at},
+        {"u": user_id, "k": key, "kind": "chat" if question_id is None else "answer", "q": question_id, "r": received_at},
     ).scalar_one_or_none()
+
+
+def _already_sent(session: Session, user_id: str, key: UUID) -> tuple[int | None, str] | None:
+    sent = session.execute(
+        text(
+            "SELECT t.question_id, m.content FROM turns t"
+            " JOIN chat_messages m ON m.turn_id = t.id AND m.role = 'user'"
+            " WHERE t.user_id = :u AND t.request_key = :k"
+        ),
+        {"u": user_id, "k": key},
+    ).one_or_none()
+    return None if sent is None else (sent.question_id, sent.content)
+
+
+def accept(session: Session, user_id: str, key: UUID, utterance: str, received_at: datetime) -> bool:
+    turn_id = _insert(session, user_id, key, received_at)
     if turn_id is not None:
         append(session, user_id, "user", utterance, turn_id=turn_id)
         return True
-    already_said = session.execute(
-        text(
-            "SELECT m.content FROM turns t JOIN chat_messages m ON m.turn_id = t.id AND m.role = 'user'"
-            " WHERE t.user_id = :u AND t.request_key = :k AND t.kind = 'chat'"
-        ),
-        {"u": user_id, "k": key},
-    ).scalar_one_or_none()
-    if already_said != utterance:
+    if _already_sent(session, user_id, key) != (None, utterance):
+        raise KeyReused
+    return False
+
+
+def accept_answer(
+    session: Session, user_id: str, key: UUID, question_id: int, answer: str, received_at: datetime
+) -> bool:
+    question = session.get(PendingQuestion, question_id)
+    if question is None or question.user_id != user_id:
+        raise QuestionNotFound("question_not_found")
+    turn_id = _insert(session, user_id, key, received_at, question_id)
+    if turn_id is not None:
+        ctx = ToolContext(session, question.session_id, user_id, received_at=received_at)
+        answer_question(ctx, question_id, answer)
+        append(session, user_id, "user", answer, question_id=question_id, turn_id=turn_id)
+        return True
+    sent = _already_sent(session, user_id, key)
+    if sent is None:
+        raise QuestionNotAnswerable("already_answered")
+    if sent != (question_id, answer):
         raise KeyReused
     return False
 

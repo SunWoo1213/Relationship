@@ -63,7 +63,7 @@ RDS 는 프라이빗 서브넷이므로 EC2 에서 실행한다. 컨테이너 �
 | # | 확인 | 명령 | 통과 기준 |
 |---|------|------|-----------|
 | 3-1 | 헬스 | `curl -s https://<도메인>/health` | 200, `alembic_revision` 이 2-2 와 같다 |
-| 3-2 | 없는 질문 | `curl -s -o /dev/null -w "%{http_code}" -X POST https://<도메인>/answers/999999 -H "Content-Type: application/json" -d '{"answer":"예"}'` | `404` |
+| 3-2 | 없는 질문 | `curl -s -o /dev/null -w "%{http_code}" -X POST https://<도메인>/answers/999999 -H "Content-Type: application/json" -H "Idempotency-Key: $(uuidgen)" -d '{"answer":"예"}'` | `404` |
 | 3-3 | 잘못된 본문 | 같은 명령에 `-d '{}'` | `422` |
 | 3-4 | 툴 시그니처 회귀 | 서버 컨테이너에서 `python scripts/tools_check.py` | `7/7 ok` |
 | 3-5 | 오류 본문에 내부 정보 없음 | 3-2·3-3 응답 본문 읽기 | 스택·경로·접속 문자열 0 |

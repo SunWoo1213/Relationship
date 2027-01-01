@@ -1,13 +1,11 @@
 """Refs: P2-tools U8 R6 R7 D1 D2 S3.4 -- FastAPI 라우트(`GET /health`,
-`POST /answers/{question_id}`, `POST /briefings/run`). `/chat` 과 그 아래는 `app/api/chat.py`.
+`POST /briefings/run`). `/chat` 과 그 아래, `/answers/{question_id}` 는 `app/api/chat.py`.
 
 이 모듈은 도메인 예외를 잡지 않는다 -- 예외가 나면 그대로 올라가
 `app/main.py` 의 예외 핸들러(결정 11 "예외 매핑은 한 곳에서")가 처리한다.
 유일한 예외는 `GET /health` 의 `alembic_version` 조회 실패(테이블 없음)를
-그 자리에서 `None` 으로 흡수하는 것과, `POST /answers/{id}`
-가 루프 예외를 결정 G·H(01-plan U6/U7)에 따라 직접 삼키는 것뿐이다 --
-둘 다 "판정"이 아니라 정해진 규약대로 흡수하는 것이다. `POST
-/briefings/run`(P6-briefing U6, 아래 절)은 이 둘과 달리 예외를 전혀
+그 자리에서 `None` 으로 흡수하는 것뿐이다. `POST
+/briefings/run`(P6-briefing U6, 아래 절)은 예외를 전혀
 삼키지 않는다 -- `ScheduleNotFound` 도 `app/main.py` 의 공통 404 매핑에
 맡긴다(아래 "P6-briefing U6" 절 참고).
 
@@ -76,26 +74,16 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 
-from app.agent import resume_turn
 from app.api.chat import router as chat_router
 from app.api.deps import (
     build_briefing_ctx,
     build_chat_ctx,
-    build_ctx,
     get_briefing_composer,
-    get_embedder,
-    get_judge,
     get_notifier,
     get_now,
-    get_received_at,
-    get_turn_pool,
-    turn_user,
 )
 from app.api.schemas import (
-    AnswerIn,
-    AnswerOut,
     BriefingItemOut,
     BriefingRecordOut,
     BriefingRunIn,
@@ -109,7 +97,6 @@ from app.api.schemas import (
     PersonListItemOut,
     PushSubscriptionIn,
     PushSubscriptionOut,
-    StoredOut,
     VapidPublicKeyOut,
 )
 from app.api.read import (
@@ -121,29 +108,17 @@ from app.api.read import (
 )
 from app.auth.deps import current_user, require_notice
 from app.briefing import BriefingComposer, Notifier, run_briefings
-from app.chat.history import append as append_chat_message
-from app.chat.work import load_resume_input, trace_failure
 from app.db.models import User
-from app.db.session import RequestSession, get_sessions
-from app.embedding import EmbeddingProvider
-from app.er import Judge, JudgeUnavailable
+from app.db.session import RequestSession
 from app.jobs import store as job_store
-from app.observability import log_step_failed
-from app.outside import Answers, Sessions
-from app.outside_ai import TURN_FAILURES, OutsideAi
 from app.push import VAPID_PARTIAL, save_subscription
 from app.settings import vapid_config
-from app.tools.questions import answer_question, list_pending
-from app.turns import TurnPool, replay_turn
+from app.tools.questions import list_pending
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 router.include_router(chat_router)
-
-#: 결정 G -- 루프 예외를 삼켰을 때 보이는 한 줄. 감정·고민 상담 문장이 아니라
-#: "지금은 처리하지 못했다"는 사실만 말한다(원칙7 경계 문장과 같은 방향).
-_LOOP_ERROR_REPLY = "지금은 기억하지 못했어요. 잠시 뒤 다시 말씀해 주세요."
 
 
 @router.get("/health", response_model=HealthOut)
@@ -171,71 +146,6 @@ def health(session: RequestSession) -> HealthOut | JSONResponse:
         worker="up" if jobs.worker_up else "down",
         jobs="dead" if jobs.has_dead else "ok",
     )
-
-
-@router.post("/answers/{question_id}", response_model=AnswerOut)
-async def submit_answer(
-    question_id: int,
-    body: AnswerIn,
-    received_at: datetime = Depends(get_received_at),
-    user: User = Depends(turn_user),
-    turns: TurnPool = Depends(get_turn_pool),
-    sessions: Sessions = Depends(get_sessions),
-    judge: Judge | None = Depends(get_judge),
-    embedder: EmbeddingProvider | None = Depends(get_embedder),
-) -> AnswerOut:
-    def turn(session: Session, answers: Answers) -> AnswerOut:
-        job_store.lock_account(session, user.id)
-        ai = OutsideAi(answers, None, judge, embedder)
-        ctx = build_ctx(session, question_id, user, ai.embed if embedder else None, received_at)
-        result = answer_question(ctx, question_id, body.answer)
-        resume_input = load_resume_input(session, question_id)
-        append_chat_message(session, user.id, "user", body.answer, question_id=question_id)
-
-        try:
-            with session.begin_nested():
-                resumed = resume_turn(ctx, resume_input, question_id=question_id, judge=ai, answerer=ai)
-        except TURN_FAILURES as exc:
-            log_step_failed(logger, "turn", exc, str(exc) if isinstance(exc, JudgeUnavailable) else None)
-            error_trace = trace_failure(session, ctx.session_id, body.answer, exc)
-            append_chat_message(session, user.id, "assistant", _LOOP_ERROR_REPLY)
-            return AnswerOut(
-                question_id=result.question_id,
-                status=result.status,
-                reply=_LOOP_ERROR_REPLY,
-                stored=StoredOut(persons=0, events=0, schedules=0),
-                pending_question=None,
-                stop_reason=None,
-                trace_ids=[error_trace.id],
-            )
-
-        answer_out = AnswerOut(
-            question_id=result.question_id,
-            status=result.status,
-            reply=resumed.reply,
-            stored=StoredOut(**resumed.stored.to_dict()),
-            pending_question=(
-                ChatPendingQuestionOut(**resumed.pending_question.to_dict())
-                if resumed.pending_question is not None
-                else None
-            ),
-            stop_reason=resumed.stop_reason,
-            trace_ids=list(resumed.trace_ids),
-        )
-        append_chat_message(
-            session,
-            user.id,
-            "assistant",
-            answer_out.reply,
-            question_id=(
-                answer_out.pending_question.question_id
-                if answer_out.pending_question is not None
-                else None
-            ),
-        )
-        return answer_out
-
-    return await turns.run(sessions, lambda seated: replay_turn(seated, turn))
 
 
 @router.post("/briefings/run", response_model=BriefingRunOut)

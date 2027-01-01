@@ -11,28 +11,15 @@ commit 하지 않는다(01-plan 결정 2) -- 트랜잭션 경계는 이 의존�
 이 의존성이 실행될 때)까지 지연된다(`app/db/session.py` 의 `_SessionLocalProxy`
 -- 리스크 A). 이 모듈을 import 하는 것만으로는 엔진이 생성되지 않는다.
 
-`build_ctx(session, question_id, user)` 는 **답할 `pending_questions` 행을 먼저
-조회해 그 행의 `session_id` 로 `ToolContext` 를 만든다**(결정 12) --
-클라이언트가 헤더로 주장하는 세션 값보다 저장된 행이 권위 있고, trace 가
-질문을 만든 턴과 같은 세션에 묶인다. **P9b-auth U3b(S3.4 답변 소유)** -- 행이
-없거나 **로그인한 사용자 소유가 아니면**(`PendingQuestion.user_id != user.id`)
-같은 `QuestionNotFound` 를 올려 "없음"과 "남의 것"이 구별되지 않는다(라우트에서 404 로
-매핑, `app/main.py`).
-
 ## U6 추가분 -- `POST /chat` 용 세션 귀속 + `ToolContext` 조립 (결정 I)
 
 **P9b-auth U3b** -- 대화 `session_id` 는 서버가 계정에서 만든다(`chat_session_id(user_id)`
 = `chat:<user_id>`, 결정 S). 예전의 `resolve_session_id()`(`X-Session-Id` 헤더를 읽고 형식
 검증, 없으면 uuid4)는 없어졌고 헤더는 무시된다.
 
-`build_chat_ctx()` 는 `build_ctx()`(위, 답 저장 전용)와 **다른** 조립
-함수다 -- 옆에 나란히 둔다(01-plan 70행 "그대로 두고 옆에 새 조립 함수를
-둔다"). **R-15** -- 임베딩 키가 없는 환경에서는 `embedder=None` 이고 ER 은
+**R-15** -- 임베딩 키가 없는 환경에서는 `embedder=None` 이고 ER 은
 `embedding_skipped` 로 돌며, 그때 새로 만든 별칭의 `embedding` 은 NULL 로
-남아 이후 다른 표기 검색에서 미검출된다. `build_ctx()`(답 저장 전용)와
-달리 채팅 경로는 `create_person`/`update_person(new_alias)` 로 새 별칭을
-만들 수 있으므로 실제 임베더를 시도한다 -- 키가 없으면 그 결과가 `None`
-일 뿐, 일부러 `None` 을 강제하지 않는다.
+남아 이후 다른 표기 검색에서 미검출된다.
 
 `get_proposer()`/`get_judge()`/`get_embedder()` 는 `POST /chat` 이
 `run_turn()`/`build_chat_ctx()` 에 넘길 인식/판정/임베딩 공급자를 고르는
@@ -90,7 +77,7 @@ from app.auth.deps import current_user, get_auth_now, require_notice
 from app.briefing import BriefingComposer, Notifier, composer_from_env
 from app.chat.history import chat_session_id
 from app.chat.work import Providers
-from app.db.models import PendingQuestion, User
+from app.db.models import User
 from app.db.session import RequestSession, get_sessions
 from app.db.session import get_session as get_session
 from app.embedding import EmbedderCallable, EmbeddingProvider, embedder_from_env
@@ -98,30 +85,10 @@ from app.er import Judge
 from app.outside import Sessions
 from app.push.notifier import notifier_from_env
 from app.tools.context import ToolContext
-from app.tools.types import QuestionNotFound
 from app.turns import TurnPool
 
 # `get_session` 은 `app.db.session` 에서 온 같은 객체다(모듈 docstring) -- 기존 import 경로
 # (`from app.api.deps import get_session`)와 `app.dependency_overrides` 키를 그대로 지킨다.
-
-
-def build_ctx(
-    session: Session,
-    question_id: int,
-    user: User,
-    embedder: EmbeddingProvider | EmbedderCallable | None,
-    received_at: datetime,
-) -> ToolContext:
-    question = session.get(PendingQuestion, question_id)
-    if question is None or question.user_id != user.id:
-        raise QuestionNotFound("question_not_found")
-    return ToolContext(
-        session=session,
-        session_id=question.session_id,
-        user_id=user.id,
-        embedder=embedder,
-        received_at=received_at,
-    )
 
 
 async def get_received_at() -> datetime:

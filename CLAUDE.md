@@ -36,7 +36,7 @@
 
 - `Candidate` = `{person, similarity, aliases_matched, rule_flags}` — 3단계 LLM 판정의 입력.
 - `ask_user`는 "에이전트가 모른다를 스스로 판단하는 행동"이다. 반드시 별도 툴로 유지한다.
-- **`ask_user`는 비동기 대기 질문 모델이다**: 질문을 `pending_questions`에 저장하고 `{question_id, status:"pending"}`을 반환한 뒤 그 턴을 종료한다. 사용자가 칩을 누르면 `POST /answers/{question_id}`가 저장된 context로 루프를 재개한다. `kind`는 `identity` / `new_person` / `schedule` / `sensitive`(CR-009 · D20 — 민감 범주 동의. 사전 동의는 라우트가 툴을 부르지 않고 같은 저장소에 쓰고, 사후 확인은 루프가 툴로 부른다).
+- **`ask_user`는 비동기 대기 질문 모델이다**: 질문을 `pending_questions`에 저장하고 `{question_id, status:"pending"}`을 반환한 뒤 그 턴을 종료한다. 사용자가 칩을 누르면 `POST /answers/{question_id}`가 답을 턴 하나로 저장하고 저장된 context로 루프를 재개한다. `kind`는 `identity` / `new_person` / `schedule` / `sensitive`(CR-009 · D20 — 민감 범주 동의. 사전 동의는 라우트가 툴을 부르지 않고 같은 저장소에 쓰고, 사후 확인은 루프가 툴로 부른다).
 
 ## 데이터 모델 (권위 있는 정의 — 스키마 v2)
 
@@ -62,12 +62,12 @@ pending_questions.kind CHECK  -- identity / new_person / schedule / sensitive
 -- 1층 기초 (리비전 0007, 2027-01-01): 뒤에서 하는 일과 작업자
 jobs(id, kind, person_id, status, run_at, attempt, lease_until, ai_calls, last_error, created_at, finished_at)  -- kind: promote · status: queued / running / done / dead · persons FK CASCADE
 -- 1층 기초 (리비전 0008, 2027-01-01): 말 하나 = 턴 하나
-turns(id, user_id, request_key, kind, question_id, status, attempt, tries, ai_calls, lease_until, result, error_code, received_at, queued_at, finished_at)  -- kind: chat / answer(아직 안 씀) · status: queued / running / done / failed · error_code: ai_unavailable / turn_failed / busy / internal_error / gave_up · users FK CASCADE · 계정마다 running 은 하나
+turns(id, user_id, request_key, kind, question_id, status, attempt, tries, ai_calls, lease_until, result, error_code, received_at, queued_at, finished_at)  -- kind: chat / answer(칩 답, question_id 가 있다) · status: queued / running / done / failed · error_code: ai_unavailable / turn_failed / busy / internal_error / gave_up · users FK CASCADE · 계정마다 running 은 하나
 worker_heartbeat(id, seen_at)  -- 한 줄짜리, 작업자가 살아 있는지
 events(+ promoted_at)  -- NULL = 아직 기억으로 올리지 않음
 ```
 
-- `POST /chat` 은 헤더 `Idempotency-Key: <UUID>` 가 필수다. 같은 키는 한 번만 저장된다. 상태는 `GET /chat/turns/{key}`, 실패한 말은 `POST /chat/turns/{key}/retry`(받은 지 24시간까지). 서버가 죽어 남은 턴은 같은 키의 재전송이나 작업자가 끝낸다.
+- `POST /chat` 과 `POST /answers/{question_id}` 는 헤더 `Idempotency-Key: <UUID>` 가 필수다. 같은 키는 한 번만 저장된다. 질문 하나의 답 턴도 하나뿐이고, 다른 키로 또 답하면 409 `already_answered` 다. 상태는 `GET /chat/turns/{key}`, 실패한 말은 `POST /chat/turns/{key}/retry`(받은 지 24시간까지). 서버가 죽어 남은 턴은 같은 키의 재전송이나 작업자가 끝낸다.
 - (CR-006) `auth_sessions.user_id`·`chat_messages.user_id` 는 `users.id` FK(ON DELETE CASCADE). `persons`·`push_subscriptions`·`pending_questions` 의 `user_id` 는 `users.id` 값을 담지만 FK 는 두지 않는다(S3.1 보충, P9b 결정 O). 대화 `session_id` 는 서버가 계정에서 만든다(`chat:<user_id>`).
 
 - **`person_embeddings` 테이블은 없다.** 임베딩은 **별칭 단위**로 `person_aliases.embedding`에 둔다. 후보 검색은 별칭 top-K → 인물별 max 유사도로 집계한다.

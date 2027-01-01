@@ -463,8 +463,8 @@ class StoredSummary:
 
 @dataclass(frozen=True)
 class TurnResult:
-    """`run_turn`/`resume_turn`(U4~U7) 의 반환값 -- `ChatOut`/`AnswerOut`
-    (U6/U7, `app/api/schemas.py`)이 이 값을 HTTP 응답으로 옮긴다.
+    """`run_turn`/`resume_turn`(U4~U7) 의 반환값 -- `ChatOut`
+    (`app/api/schemas.py`)이 이 값을 HTTP 응답으로 옮긴다.
 
     `pending_question` 은 되묻기로 끝난 턴에서만 채워진다(`app.tools.types
     .PendingQuestionOut` 재사용 -- 새 직렬화 방식을 만들지 않는다). 비어
