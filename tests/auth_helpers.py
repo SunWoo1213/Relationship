@@ -32,6 +32,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any
 
 from fastapi import FastAPI
@@ -41,6 +42,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.sessions import cookie_name, create_session
 from app.db.models import AuthSession, User
+from app.db.session import get_sessions
 from app.settings import PRIVACY_NOTICE_VERSION
 from app.tools.context import ToolContext
 
@@ -86,6 +88,23 @@ def make_user(
     return user
 
 
+@contextmanager
+def session_inside(outer: Session) -> Iterator[Session]:
+    outer.flush()
+    inner = Session(
+        bind=outer.connection(), join_transaction_mode="create_savepoint", expire_on_commit=False
+    )
+    try:
+        yield inner
+        inner.commit()
+    except Exception:
+        inner.rollback()
+        raise
+    finally:
+        inner.close()
+        outer.expire_all()
+
+
 def make_ctx(
     session: Session,
     user_id: str = DEFAULT_USER_ID,
@@ -125,13 +144,15 @@ def logged_in_client(
     """그 사용자로 로그인한 쿠키를 가진 `TestClient`.
 
     - `session_or_factory` 가 `Session`(예: 롤백 픽스처 `db_session`)이면 그 세션에 행을 넣고
-      flush 만 한다 -- 픽스처가 끝날 때 롤백으로 사라진다.
+      flush 만 한다 -- 픽스처가 끝날 때 롤백으로 사라진다. 채팅·칩 답이 스스로 여닫는 세션
+      (`get_sessions`)도 이 세션 안의 세이브포인트로 바꿔 끼운다.
     - 세션 팩토리(인자 없이 `Session` 을 돌려주는 호출 가능 객체)면 **별도 세션에서 커밋**한다.
       이 경우 지우는 일은 호출자 몫이다 -- 정리까지 맡기려면 `committed_login` 을 쓴다.
     """
     issued_at = now if now is not None else datetime.now(timezone.utc)
     if isinstance(session_or_factory, Session):
         token = _issue_token(session_or_factory, user_id, username, issued_at)
+        app.dependency_overrides[get_sessions] = lambda: partial(session_inside, session_or_factory)
     else:
         with session_or_factory() as own:
             token = _issue_token(own, user_id, username, issued_at)

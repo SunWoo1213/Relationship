@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime, timedelta, timezone
+from functools import partial
 
 import pytest
 from fastapi.testclient import TestClient
@@ -34,7 +35,9 @@ from app.db.models import (
     PushSubscription,
     User,
 )
+from app.db.session import get_sessions
 from app.main import create_app
+from tests.auth_helpers import session_inside
 
 pytestmark = pytest.mark.dbtest
 
@@ -54,6 +57,7 @@ def _default_cookie_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def app_(db_session):
     app = create_app()
     app.dependency_overrides[get_session] = lambda: db_session
+    app.dependency_overrides[get_sessions] = lambda: partial(session_inside, db_session)
     return app
 
 

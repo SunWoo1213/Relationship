@@ -480,7 +480,10 @@ def test_my_own_question_flow_still_works_and_creates_my_person(world, monkeypat
     r2 = client_c.post(f"/answers/{pq['question_id']}", json={"answer": "친구로 기억할게요"})
     assert r2.status_code == 200
     assert r2.json()["stored"] == {"persons": 1, "events": 1, "schedules": 0}
-    assert calls["n"] == 1
+    resumed = select(func.count()).select_from(AgentTrace).where(
+        AgentTrace.session_id == f"chat:{c_id}", AgentTrace.step == "loop_resume"
+    )
+    assert world.db.execute(resumed).scalar_one() == 1
     created = world.db.execute(
         select(Person).where(Person.display_name == "민수", Person.user_id == c_id)
     ).scalar_one()

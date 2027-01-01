@@ -13,7 +13,7 @@ from app.agent.propose import FakeProposer
 from app.api.deps import get_embedder, get_judge, get_proposer
 from app.db.session import SessionLocal, session_scope
 from app.er.judge import FakeJudge
-from app.jobs import work
+from app.jobs import store, work
 from app.main import create_app
 from app.tools.context import ToolContext
 from tests.auth_helpers import committed_login
@@ -99,6 +99,7 @@ def test_a_fact_saved_by_a_chat_that_has_not_finished_is_not_overwritten(client,
     add_events(person, 5)
     monkeypatch.setattr(work, "extractor_from_env", lambda: JobTitleExtractor())
     with ThreadPoolExecutor(1) as pool, session_scope() as chat:
+        store.lock_account(chat, client.user_id)
         run_turn(
             ToolContext(session=chat, session_id=f"chat:{client.user_id}", user_id=client.user_id, embedder=fake_embedder),
             "민수 의사래",
@@ -121,22 +122,29 @@ def account_is_locked(user_id):
     return False
 
 
-def test_the_account_is_locked_while_saving_but_not_while_an_alias_is_embedded(client, person, fake_embedder):
-    seen = []
+def test_the_account_is_locked_while_saving_but_not_while_an_alias_is_embedded(
+    app, client, person, fake_embedder, monkeypatch
+):
+    seen, saving = [], []
 
     def embed(texts):
         seen.append((texts, account_is_locked(client.user_id)))
         return fake_embedder(texts)
 
-    with session_scope() as chat:
-        run_turn(
-            ToolContext(session=chat, session_id=f"chat:{client.user_id}", user_id=client.user_id, embedder=embed),
-            "민수 별명은 곰돌이",
-            proposer=FakeProposer(table={"민수 별명은 곰돌이": [update("민수", new_alias=" 곰돌이 ")]}),
-            judge=FakeJudge(table={person: 0.95}),
-        )
-        assert account_is_locked(client.user_id)
+    def save(ctx, *args, **kwargs):
+        turn = run_turn(ctx, *args, **kwargs)
+        saving.append(account_is_locked(client.user_id))
+        return turn
 
+    monkeypatch.setattr("app.api.routes.run_turn", save)
+    app.dependency_overrides[get_embedder] = lambda: embed
+    app.dependency_overrides[get_judge] = lambda: FakeJudge(table={person: 0.95})
+    propose(app, {"민수 별명은 곰돌이": [update("민수", new_alias=" 곰돌이 ")]})
+
+    resp = client.post("/chat", json={"utterance": "민수 별명은 곰돌이"})
+
+    assert resp.status_code == 200
+    assert saving == [True]
     assert seen[-1] == (["곰돌이"], False)
     assert not any(locked for _, locked in seen)
     assert rows(
@@ -144,19 +152,19 @@ def test_the_account_is_locked_while_saving_but_not_while_an_alias_is_embedded(c
     ) == [(True,)]
 
 
-def test_two_chats_that_block_each_other_end_with_one_saved_and_one_told_to_retry(app, client, fake_embedder):
+def test_two_chats_that_write_the_same_alias_are_both_saved(app, client, fake_embedder):
     def everyone_is_similar(texts):
         return fake_embedder(["같은 말"] * len(texts))
 
     app.dependency_overrides[get_embedder] = lambda: everyone_is_similar
     minsu, jihun = (add_person(client.user_id, name, everyone_is_similar) for name in ("민수", "지훈"))
-    first_wrote_the_alias, second_is_waiting = threading.Event(), threading.Event()
+    first_is_at_its_second_person, second_is_done_or_waiting = threading.Event(), threading.Event()
 
     class Judge:
         def judge(self, mention, utterance, candidates):
             if mention == "지훈":
-                first_wrote_the_alias.set()
-                assert second_is_waiting.wait(10)
+                first_is_at_its_second_person.set()
+                assert second_is_done_or_waiting.wait(10)
             picked = jihun if mention == "지훈" else minsu
             return FakeJudge(table={picked: 0.95}).judge(mention, utterance, candidates)
 
@@ -168,16 +176,12 @@ def test_two_chats_that_block_each_other_end_with_one_saved_and_one_told_to_retr
 
     with ThreadPoolExecutor(2) as pool:
         first = pool.submit(send, "첫째")
-        assert first_wrote_the_alias.wait(10)
+        assert first_is_at_its_second_person.wait(10)
         second = pool.submit(send, "둘째")
-        wait_until(lambda: rows(WAITING_FOR_A_LOCK) == [(1,)])
-        second_is_waiting.set()
-        answers = {"첫째": first.result(20), "둘째": second.result(20)}
+        wait_until(lambda: second.done() or rows(WAITING_FOR_A_LOCK) == [(1,)])
+        second_is_done_or_waiting.set()
+        statuses = [first.result(20).status_code, second.result(20).status_code]
 
-    (told_to_retry,) = [utterance for utterance, resp in answers.items() if resp.status_code != 200]
-    assert answers[told_to_retry].status_code == 503
-    assert answers[told_to_retry].json() == {"detail": {"code": "busy"}}
-    assert answers[told_to_retry].headers["Retry-After"]
-    assert send(told_to_retry).status_code == 200
+    assert statuses == [200, 200]
     assert rows("SELECT person_id FROM events ORDER BY person_id") == [(minsu,), (jihun,)]
     assert rows("SELECT count(*) FROM person_aliases WHERE alias = '곰돌이'") == [(1,)]

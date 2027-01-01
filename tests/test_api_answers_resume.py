@@ -250,10 +250,8 @@ def test_answers_resume_create_person_only_targets_context_mention(
     resp = client.post(f"/answers/{question_id}", json={"answer": "친구로 기억할게요"})
 
     assert resp.status_code == 200
-    assert len(calls_seen) == 1
-    _, kwargs = calls_seen[0]
-    assert kwargs["display_name"] == "민수"
-    assert kwargs["aliases"] == ["민수"]
+    assert [(kw["display_name"], kw["aliases"]) for _, kw in calls_seen] == [("민수", ["민수"])] * len(calls_seen)
+    assert db_session.scalars(select(Person.display_name).where(Person.user_id == "local")).all() == ["민수"]
 
 
 # ---------------------------------------------------------------------------

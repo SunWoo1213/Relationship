@@ -7,9 +7,10 @@ import pytest
 from app.agent.loop import run_turn
 from app.agent.propose import FakeProposer
 from app.agent.respond import QueryAnswer
-from app.db.models import Event, Person, PersonAlias, PersonFact, Schedule
+from app.db.models import Event, PendingQuestion, Person, PersonAlias, PersonFact, Schedule
 from app.er.judge import FakeJudge
 from app.settings import user_timezone
+from app.tools.questions import QUESTION_TTL, answer_question
 from tests.auth_helpers import make_ctx, make_user
 
 NOW = datetime(2026, 9, 25, 3, 0, tzinfo=timezone.utc)
@@ -101,3 +102,20 @@ def test_a_late_question_is_answered_with_what_is_still_ahead(db_session, person
     process_late([{"name": "search_person", "args": {"query": "민수"}}], intent="query", answerer=Answerer())
 
     assert seen == [(A_WEEK_AGO, ["남은 약속"])]
+
+
+def test_a_chip_pressed_in_time_still_counts_when_it_is_processed_after_the_question_expired(db_session):
+    make_user(db_session)
+    asked_at = NOW - QUESTION_TTL - timedelta(seconds=10)
+    question = PendingQuestion(
+        session_id="chat:local", user_id="local", kind="new_person", question="?", options=["네"],
+        context={}, created_at=asked_at,
+    )
+    db_session.add(question)
+    db_session.flush()
+    pressed_in_time = make_ctx(db_session, now=lambda: NOW, received_at=NOW - timedelta(seconds=20))
+
+    answered = answer_question(pressed_in_time, question.id, "네")
+
+    assert answered.status == "answered"
+    assert question.answered_at == NOW

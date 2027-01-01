@@ -343,11 +343,11 @@ def test_chat_partial_rollback_when_second_mention_resolve_fails(
     C(i)). 첫 언급이 `merge` 로 확정돼 별칭이 flush 된 **뒤** 둘째 언급의
     해석에서 예외가 나면, 첫 언급의 쓰기도 세이브포인트와 함께 롤백돼야
     한다(수정 전에는 `get_session()` 의 commit 과 함께 남아 결정 G "저장
-    0"과 어긋났다 -- 재현: `app.agent.loop.resolve` 를 두 번째 호출에서만
+    0"과 어긋났다 -- 재현: `app.agent.loop.resolve` 를 둘째 언급에서만
     실패하도록 몽키패치).
 
     확인: (1) 200 이 돌아온다. (2) 첫 언급이 **실제로 merge 되고**(밴드
-    캡처) 둘째 `resolve` 호출이 **실제로 일어났다**(호출 횟수 카운터) --
+    캡처) 둘째 `resolve` 호출이 **실제로 일어났다** --
     이 단언이 없으면 임베더 부재로 첫 언급부터 `identity`/`new_person`
     으로 빠져 시나리오 자체가 성립하지 않는 채로 통과하는 "헛돎"을
     가려낼 수 없다(U6 추가 수정, 사용자 승인). (3) 첫 언급 인물의 별칭
@@ -391,12 +391,12 @@ def test_chat_partial_rollback_when_second_mention_resolve_fails(
     app.dependency_overrides[get_judge] = lambda: FakeJudge(table={person.id: 0.95})
 
     real_resolve = loop_module.resolve
-    state = {"calls": 0}
+    failed: list[str] = []
     bands_seen: list[str] = []
 
     def _flaky_resolve(ctx, mention, utterance_arg, hints, *, judge=None, config=None):
-        state["calls"] += 1
-        if state["calls"] == 2:
+        if mention == "박대리":
+            failed.append(mention)
             # 둘째 언급("박대리")의 해석에서 실패를 흉내낸다 -- 첫 언급은
             # 이미 real_resolve 로 merge 되어 flush 된 뒤다.
             raise JudgeUnavailable("timeout")
@@ -417,7 +417,7 @@ def test_chat_partial_rollback_when_second_mention_resolve_fails(
     # 첫 언급은 real_resolve 로 merge 됐고, 둘째 resolve 호출이 실제로
     # 일어났다(그래서 몽키패치가 두 번째에 예외를 던질 기회를 가졌다).
     assert bands_seen == ["merge"]
-    assert state["calls"] == 2
+    assert failed == ["박대리"]
 
     alias_count_after = (
         db_session.execute(select(PersonAlias).where(PersonAlias.person_id == person.id))
