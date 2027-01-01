@@ -18,9 +18,9 @@ import pytest
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
-import app.api.routes as routes_module
 from app.agent.propose import FakeProposer
 from app.api.deps import get_embedder, get_judge, get_proposer, get_session
+from app.chat import work
 from app.chat.history import HISTORY_DEFAULT_LIMIT, HISTORY_MAX_LIMIT, append, recent
 from app.db.models import ALIAS_SOURCES, AgentTrace, ChatMessage, Person, PersonAlias
 from app.er.judge import FakeJudge
@@ -323,21 +323,24 @@ def test_a_chat_that_failed_on_a_database_error_keeps_only_what_i_said(env):
     assert (last["role"], last["content"], last["turn"]) == ("user", UTT2, resp.json()["turn"])
 
 
-def test_failed_answer_request_leaves_no_history_rows(env, monkeypatch):
+def test_an_answer_that_failed_on_a_database_error_keeps_only_what_i_pressed(env, monkeypatch):
     r1 = send(env.a, UTT1)
     qid = r1.json()["pending_question"]["question_id"]
-    assert env.count(A_ID) == 2
+    before = env.history(env.a)
 
     def boom(*args, **kwargs):
         raise SQLAlchemyError("simulated-resume-db-failure")
 
-    monkeypatch.setattr(routes_module, "resume_turn", boom)
+    monkeypatch.setattr(work, "resume_turn", boom)
 
     resp = press(env.a, qid, IDENTITY_REJECT)
 
-    assert resp.status_code == 500
-    assert env.count(A_ID) == 2
-    assert IDENTITY_REJECT not in [i["content"] for i in env.history(env.a)]
+    assert (resp.status_code, resp.json()["turn"]["error"]) == (200, "internal_error")
+    assert "simulated" not in resp.text
+    *earlier, last = env.history(env.a)
+    assert earlier == before
+    assert (last["role"], last["content"], last["question_id"]) == ("user", IDENTITY_REJECT, qid)
+    assert last["turn"] == resp.json()["turn"]
 
 
 def test_a_chat_the_ai_could_not_read_keeps_only_what_i_said(env):
@@ -350,25 +353,23 @@ def test_a_chat_the_ai_could_not_read_keeps_only_what_i_said(env):
     assert (mine["role"], mine["content"], mine["turn"]["error"]) == ("user", UTT2, "ai_unavailable")
 
 
-def test_answer_loop_error_swallowed_as_200_still_saves_both_rows(env, monkeypatch):
+def test_an_answer_the_ai_could_not_judge_keeps_only_what_i_pressed(env, monkeypatch):
     r1 = send(env.a, UTT1)
     qid = r1.json()["pending_question"]["question_id"]
+    before = env.history(env.a)
 
     def unavailable(*args, **kwargs):
         raise JudgeUnavailable("timeout")
 
-    monkeypatch.setattr(routes_module, "resume_turn", unavailable)
+    monkeypatch.setattr(work, "resume_turn", unavailable)
 
     resp = press(env.a, qid, IDENTITY_REJECT)
 
-    assert resp.status_code == 200
-    assert resp.json()["reply"] == routes_module._LOOP_ERROR_REPLY
-    items = env.history(env.a)
-    assert [(i["role"], i["content"], i["question_id"]) for i in items[-2:]] == [
-        ("user", IDENTITY_REJECT, qid),
-        ("assistant", routes_module._LOOP_ERROR_REPLY, None),
-    ]
-    assert len(items) == 4
+    assert (resp.status_code, resp.json()["reply"]) == (200, None)
+    *earlier, last = env.history(env.a)
+    assert earlier == before
+    assert (last["role"], last["content"], last["question_id"]) == ("user", IDENTITY_REJECT, qid)
+    assert last["turn"]["error"] == "ai_unavailable"
 
 
 def test_second_answer_409_leaves_history_rows_unchanged(env):

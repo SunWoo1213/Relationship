@@ -327,7 +327,7 @@ def test_answers_resume_real_commit_persists_answer_and_resume_result(
         resp2 = press(client, question_id, tag_answer)
         assert resp2.status_code == 200
         body2 = resp2.json()
-        assert body2["status"] == "answered"
+        assert body2["turn"]["status"] == "done"
         assert body2["stored"] == {"persons": 1, "events": 1, "schedules": 0}
 
         check = Session(bind=db_engine)

@@ -26,7 +26,6 @@ import pytest
 from sqlalchemy import func, select
 
 import app.agent.loop as loop_module
-import app.api.routes as routes_module
 from app.agent.propose import FakeProposer
 from app.agent.respond import QueryAnswer
 from app.api.deps import (
@@ -44,6 +43,7 @@ from app.briefing.types import (
     STEP_BRIEFING_COMPOSE,
     NullNotifier,
 )
+from app.chat import work
 from app.db.models import (
     ALIAS_SOURCES,
     AgentTrace,
@@ -371,13 +371,13 @@ def test_pending_questions_list_has_only_my_chatroom_questions(world):
 
 def _spy_resume(monkeypatch):
     calls = {"n": 0}
-    real = routes_module.resume_turn
+    real = work.resume_turn
 
     def _spy(*args, **kwargs):
         calls["n"] += 1
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(routes_module, "resume_turn", _spy)
+    monkeypatch.setattr(work, "resume_turn", _spy)
     return calls
 
 
@@ -411,7 +411,7 @@ def test_answering_question_in_my_chatroom_but_owned_by_other_is_404(world, monk
 
 
 def test_answer_question_tool_rejects_other_users_question(world):
-    """툴 층 방어(`build_ctx` 가 아니라 `answer_question` 의 `ctx.user_id` 조건)."""
+    """툴 층 방어(`answer_question` 의 `ctx.user_id` 조건)."""
     ctx_a = make_ctx(world.db, A_ID, session_id=f"chat:{A_ID}", now=lambda: NOW)
     q = world.b_question
     with pytest.raises(QuestionNotFound):
@@ -628,10 +628,15 @@ def _b_state(world):
     }
 
 
-@pytest.mark.parametrize("case", ["identity_record", "identity_query", "schedule"])
-def test_resume_context_pointing_at_other_users_person_changes_nothing(world, case):
-    """A 소유 질문의 `context` 에 B 의 `person_id` 를 심어도(`context` 는 소유 검사 대상이 아니다)
-    B 의 사건·별칭·일정·브리핑·질문·trace 는 그대로이고 응답에 B 의 문자열이 없다."""
+@pytest.mark.parametrize(
+    ("case", "error", "stored"),
+    [
+        ("identity_record", "turn_failed", None),
+        ("identity_query", None, {"persons": 0, "events": 0, "schedules": 0}),
+        ("schedule", "turn_failed", None),
+    ],
+)
+def test_resume_context_pointing_at_other_users_person_changes_nothing(world, case, error, stored):
     resume = {"version": 1, "mention": "민수", "hints": {}, "held_drafts": [], "dropped": 0}
     ev_call = {
         "index": 0,
@@ -683,9 +688,8 @@ def test_resume_context_pointing_at_other_users_person_changes_nothing(world, ca
 
     resp = press(world.client_a, q.id, answer)
 
-    # R-11 -- 질문이 다른 이유로 404 가 되어 재개가 돌지 않은 채 통과하지 못하게 200 으로 고정한다.
     assert resp.status_code == 200
-    assert resp.json()["stored"] == {"persons": 0, "events": 0, "schedules": 0}
+    assert (resp.json()["turn"]["error"], resp.json()["stored"]) == (error, stored)
     assert _b_state(world) == before
     assert B_RAW not in resp.text
     assert "등산" not in resp.text

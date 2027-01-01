@@ -8,7 +8,6 @@ from sqlalchemy import select
 
 from app.agent.propose import FakeProposer
 from app.api.deps import get_embedder, get_judge, get_proposer, get_session
-from app.api.routes import _LOOP_ERROR_REPLY
 from app.briefing.compose import composer_from_env
 from app.briefing.run import run_briefings
 from app.briefing.types import BRIEFING_TRACE_TOOL_NAME, STEP_BRIEFING_COMPOSE
@@ -114,7 +113,7 @@ def test_record_turn_stores_which_model_proposed(answered, app_and_client, db_se
     resp = send(client, "오늘 날씨 좋다")
 
     assert resp.status_code == 200
-    assert _LOOP_ERROR_REPLY not in resp.text
+    assert resp.json()["turn"]["status"] == "done"
     answered(_rows(db_session, "loop_extract", CHAT_SESSION)[0].output["llm"])
 
 

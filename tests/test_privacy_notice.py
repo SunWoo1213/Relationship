@@ -391,7 +391,7 @@ def test_unconsented_answers_is_403_then_200_after_notice_accepted(
     resumed = press(client, question_id, answer)
 
     assert resumed.status_code == 200
-    assert resumed.json()["status"] == "answered"
+    assert resumed.json()["turn"]["status"] == "done"
     db_session.refresh(stored)
     assert stored.answer == answer
     assert _count(db_session, Person) == persons + 1

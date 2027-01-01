@@ -17,7 +17,7 @@ B 를 별도 스레드에서 호출한다. 수정 전(잠금 없음)에는 B 가
 끝난다.
 
 (b) API 수준: `POST /answers/{question_id}` 두 요청을 스레드 둘로 실제
-동시에 보낸다. `app.api.routes.answer_question`/`resume_turn` 을 얇게
+동시에 보낸다. `app.chat.turns.answer_question`/`app.chat.work.resume_turn` 을 얇게
 감싸 A 가 행을 잠근 뒤(커밋 전) B 를 시작하고, B 가 A 의 잠금을 실제로
 기다리는지(즉시 끝나지 않는지) 먼저 확인한 뒤 A 를 풀어 준다 -- 정확히
 하나는 200, 하나는 409 여야 하고, 재개 로직(`resume_turn`)은 정확히
@@ -41,8 +41,8 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-import app.api.routes as routes_module
 from app.agent.types import SCHEDULE_UNKNOWN_OPTION
+from app.chat import turns, work
 from app.db.models import PendingQuestion, Person, Schedule
 from app.main import create_app
 from app.tools.context import ToolContext
@@ -224,35 +224,17 @@ def test_answer_question_second_connection_sees_already_answered(db_engine) -> N
 
 @pytest.mark.dbtest
 def test_post_answers_concurrent_requests_exactly_one_resume(db_engine, monkeypatch) -> None:
-    """`POST /answers/{question_id}` 두 요청이 거의 동시에 오면 정확히
-    하나만 200·하나만 409 여야 하고, 재개 로직(`resume_turn`)은 정확히
-    1회만 불려야 한다(결정 J "재개 최대 1회" 가 동시 요청에서도 성립).
-
-    `get_session` 을 오버라이드하지 않는다 -- 운영 경로(`app.api.deps.
-    get_session`) 그대로 요청마다 새 커넥션/트랜잭션을 열어야 실제 잠금
-    경쟁이 재현된다(`db_session` 롤백 픽스처로는 같은 세션을 공유해 경쟁
-    자체가 성립하지 않는다). 대신 `app.api.routes.answer_question`/
-    `resume_turn` 을 얇게 감싸 A 가 행을 잠근 뒤(커밋 전) B 를 시작하는
-    순서를 결정적으로 만든다 -- 실제 판정 로직은 건드리지 않고 원본
-    함수를 그대로 호출한다."""
     person_id, question_id = _make_person_and_schedule_question(db_engine)
 
-    # 아래 어느 assert 가 실패해도(특히 결함이 재현되는 수정 전 코드로
-    # 돌릴 때) 이 테스트가 커밋한 인물·일정·질문 행이 DB 에 남지 않도록
-    # 본문 전체를 try/finally 로 감싼다 -- 실패 경로에서 정리가 빠지면
-    # 전역 집계(`select(Schedule)` 전체 개수 등)를 쓰는 다른 테스트가
-    # 이 테스트의 잔여 행 때문에 깨진다(실제로 한 번 그렇게 깨졌다).
     logins = ExitStack()
     try:
         app = create_app()
-        # 로그인 사용자 `"local"`(= 이 테스트가 넣는 인물의 `user_id`)의 행을 커밋하고 쿠키를
-        # 붙인다. 끝에서 `logins.close()` 가 그 사용자·세션 행을 지정 id 로 지운다(R2-2 ②).
         client = logins.enter_context(
             committed_login(app, lambda: Session(bind=db_engine), user_id="local")
         )
 
-        real_answer_question = routes_module.answer_question
-        real_resume_turn = routes_module.resume_turn
+        real_answer_question = turns.answer_question
+        real_resume_turn = work.resume_turn
 
         lock_acquired = threading.Event()
         release_first = threading.Event()
@@ -265,7 +247,6 @@ def test_post_answers_concurrent_requests_exactly_one_resume(db_engine, monkeypa
                 my_index = call_index["n"]
             result = real_answer_question(ctx, qid, answer)
             if my_index == 1:
-                # A -- 행을 잠근(FOR UPDATE) 채 B 가 시작할 때까지 대기한다.
                 lock_acquired.set()
                 released = release_first.wait(timeout=_WAIT_TIMEOUT)
                 assert released, "메인 스레드가 release_first 를 제때 세우지 않았다"
@@ -277,8 +258,8 @@ def test_post_answers_concurrent_requests_exactly_one_resume(db_engine, monkeypa
             resume_calls.append(1)
             return real_resume_turn(*args, **kwargs)
 
-        monkeypatch.setattr(routes_module, "answer_question", _patched_answer_question)
-        monkeypatch.setattr(routes_module, "resume_turn", _counting_resume_turn)
+        monkeypatch.setattr(turns, "answer_question", _patched_answer_question)
+        monkeypatch.setattr(work, "resume_turn", _counting_resume_turn)
 
         responses: dict[str, object] = {}
         errors: dict[str, object] = {}
@@ -317,7 +298,7 @@ def test_post_answers_concurrent_requests_exactly_one_resume(db_engine, monkeypa
                 assert resp.json()["detail"]["code"] == "already_answered"
             else:
                 body = resp.json()
-                assert body["status"] == "answered"
+                assert body["turn"]["status"] == "done"
                 assert body["stored"]["schedules"] == 1
 
         assert len(resume_calls) == 1, "resume_turn() 이 1회가 아니게 불렸다(재개 중복)"

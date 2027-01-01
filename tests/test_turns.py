@@ -309,16 +309,24 @@ def test_a_chat_that_waits_too_long_for_a_lock_fails_as_busy_and_saves_nothing(
 def test_a_chip_pressed_twice_while_the_ai_thinks_is_saved_once(app, client, ai, people):
     propose(app, {"둘이 먹었어": [meal("하준"), meal("지훈")]})
     asked = send(client, "둘이 먹었어").json()["pending_question"]
-    both_are_asking = threading.Barrier(2)
-    ai.during = lambda step: both_are_asking.wait(10) if step == "judge" else None
+    ai.steps.clear()
+    thinking, go_on = threading.Event(), threading.Event()
+
+    def think(step):
+        thinking.set()
+        assert go_on.wait(10)
+
+    ai.during = think
 
     with ThreadPoolExecutor(2) as pool:
-        both = [pool.submit(press, client, asked["question_id"], "민수") for _ in range(2)]
-        pressed = [future.result(20) for future in both]
+        first = pool.submit(press, client, asked["question_id"], "민수")
+        assert thinking.wait(10)
+        second = pool.submit(press, client, asked["question_id"], "민수").result(20)
+        go_on.set()
 
-    assert sorted(resp.status_code for resp in pressed) == [200, 409]
-    (refused,) = [resp for resp in pressed if resp.status_code == 409]
-    assert refused.json()["detail"]["code"] == "already_answered"
+    assert (first.result(20).status_code, second.status_code) == (200, 409)
+    assert second.json()["detail"]["code"] == "already_answered"
+    assert ai.steps == ["embed", "embed", "judge"]
     assert rows("SELECT count(*) FROM events WHERE person_id = ANY(:p)", p=list(people.values())) == [(2,)]
 
 

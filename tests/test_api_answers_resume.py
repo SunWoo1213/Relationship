@@ -168,8 +168,7 @@ def test_answers_resume_round_trip_creates_person_and_stores_event(
 
     assert resp.status_code == 200
     body = resp.json()
-    assert body["question_id"] == question_id
-    assert body["status"] == "answered"
+    assert body["turn"]["status"] == "done"
     assert body["stored"] == {"persons": 1, "events": 1, "schedules": 0}
     assert body["pending_question"] is None
     assert body["stop_reason"] is None
