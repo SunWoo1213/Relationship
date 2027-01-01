@@ -345,3 +345,119 @@ describe('칩 답', () => {
     expect(screen.queryByRole('button', { name: '다' })).toBeNull()
   })
 })
+
+describe('답하지 못한 말', () => {
+  const retries = () => callsTo('POST /chat/turns/retry')
+
+  it('다시 시도는 같은 열쇠로 /retry 만 한 번 부르고, 답은 그 말 아래에 온다', async () => {
+    server({ 'POST /chat': [notAnswered, done('둘째 답')], 'POST /chat/turns/retry': done('첫 답') })
+    await open()
+    await say('첫 말')
+    await say('둘째 말')
+    expect(button(NOTICE.retry)).toHaveAccessibleDescription('첫 말')
+    await press(NOTICE.retry)
+    await pass(60_000)
+
+    expect(bubbles()).toEqual([
+      ['user', '첫 말'],
+      ['bot', '첫 답'],
+      ['user', '둘째 말'],
+      ['bot', '둘째 답'],
+    ])
+    expect(retries().map((call) => call.key)).toEqual([callsTo('POST /chat')[0].key])
+    expect(callsTo('POST /chat')).toHaveLength(2)
+    expect(screen.queryByText(NOTICE.notAnswered)).toBeNull()
+  })
+
+  it('다시 시도가 202 면 단추 없이 물어보고, 또 실패하면 단추가 돌아온다', async () => {
+    server({ 'POST /chat': notAnswered, 'POST /chat/turns/retry': running(), 'GET /chat/turns': [running(), notAnswered] })
+    await open()
+    await say('민수랑 저녁')
+    await press(NOTICE.retry)
+    expect(screen.queryByRole('button', { name: NOTICE.retry })).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent(NOTICE.answering)
+    await pass(2000)
+    expect(button(NOTICE.retry)).toBeEnabled()
+    expect(retries()).toHaveLength(1)
+  })
+
+  it.each([
+    ['연결이 끊김', cut],
+    ['502', noBody(502)],
+    ['503', refused(503, 'busy')],
+  ])('다시 시도가 닿았는지 모르면(%s) 또 시키지 않고 물어본다', async (_name, unknown) => {
+    server({ 'POST /chat': notAnswered, 'POST /chat/turns/retry': unknown, 'GET /chat/turns': [cut, done('기억했어요')] })
+    await open()
+    await say('민수랑 저녁')
+    await press(NOTICE.retry)
+    await pass(2000)
+    expect(bubbles().at(-1)).toEqual(['bot', '기억했어요'])
+    expect(retries()).toHaveLength(1)
+    expect(callsTo('POST /chat')).toHaveLength(1)
+  })
+
+  it('하루가 지났다고 하면 단추를 거두고 새로 보내라고 알린다', async () => {
+    server({ 'POST /chat': notAnswered, 'POST /chat/turns/retry': refused(409, 'retry_expired') })
+    await open()
+    await say('민수랑 저녁')
+    await press(NOTICE.retry)
+    expect(screen.getByText(NOTICE.retryExpired)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: NOTICE.retry })).toBeNull()
+    expect(bubbles()).toEqual([['user', '민수랑 저녁']])
+  })
+
+  it('다시 시도가 그 밖의 까닭으로 거절되면 말과 단추가 그대로 남는다', async () => {
+    server({ 'POST /chat': notAnswered, 'POST /chat/turns/retry': refused(403, 'forbidden') })
+    await open()
+    await say('민수랑 저녁')
+    await press(NOTICE.retry)
+    expect(screen.getByRole('alert')).toHaveTextContent(NOTICE.failed)
+    expect(button(NOTICE.retry)).toBeEnabled()
+    expect(box()).toHaveValue('')
+    expect(bubbles()).toEqual([['user', '민수랑 저녁']])
+  })
+
+  it('다시 연 화면에서 기한이 남은 말에만 단추가 있다', async () => {
+    const row = (id: number, content: string, retry_until: string) => ({
+      id,
+      role: 'user',
+      content,
+      question_id: null,
+      created_at: '2027-01-01T00:00:00Z',
+      turn: { key: `k${id}`, status: 'failed', error: 'busy', retry_until },
+    })
+    server({
+      'GET /chat/history?limit=50': () =>
+        json([row(1, '어제 말', '2027-01-01T11:59:59Z'), row(2, '오늘 말', '2027-01-01T12:00:01Z')]),
+      'POST /chat/turns/retry': done('기억했어요'),
+    })
+    await open()
+    expect(screen.getByText(NOTICE.retryExpired)).toBeInTheDocument()
+    await press(NOTICE.retry)
+    expect(bubbles()).toEqual([
+      ['user', '어제 말'],
+      ['user', '오늘 말'],
+      ['bot', '기억했어요'],
+    ])
+    expect(retries().map((call) => call.key)).toEqual(['k2'])
+  })
+
+  it('칩 답도 같은 열쇠로 /retry 만 부른다', async () => {
+    server({
+      'GET /questions/pending': () => json([question(3, ['가', '나'])]),
+      'POST /answers/3': notAnswered,
+      'POST /chat/turns/retry': done('기억했어요'),
+    })
+    await open()
+    await press('가')
+    await press(NOTICE.retry)
+    expect(bubbles()).toEqual([
+      ['bot', '질문 3'],
+      ['user', '가'],
+      ['bot', '기억했어요'],
+    ])
+    expect(callsTo('POST /answers/3')).toHaveLength(1)
+    expect(retries().map((call) => call.key)).toEqual([callsTo('POST /answers/3')[0].key])
+    for (const name of ['가', '나']) expect(button(name)).toBeDisabled()
+  })
+})

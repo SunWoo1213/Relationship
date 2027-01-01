@@ -22,6 +22,10 @@ const running = (key: string, status: number): FakeReply => ({
   headers: { 'Retry-After': '1' },
 })
 
+const notAnswered = (key: string): FakeReply => ({
+  json: turn(key, { status: 'failed', error: 'ai_unavailable', retry_until: '2999-01-01T00:00:00Z' }),
+})
+
 function inOrder(...replies: ((key: string) => FakeReply)[]) {
   let n = 0
   return (call: ApiCall) => replies[Math.min(n++, replies.length - 1)](keyOf(call))
@@ -94,5 +98,25 @@ test('칩 답이 202 가 된 뒤 답이 오고, 누른 글자가 내 말로 보�
   await expect(bubbles(page)).toContainText(['어느 민수인가요?', '민수 (친구)', '친구 민수로 기억했어요.'])
   await expect(page.getByRole('button', { name: '민수 (직장)' })).toBeDisabled()
   expect(api.callsTo('POST /api/answers/3')).toHaveLength(1)
+  expectNoStrayRequests(api, baseURL!)
+})
+
+test('답하지 못한 말을 다시 시도하면 같은 열쇠로 /retry 만 부르고 답이 그 말 아래에 온다', async ({ page, baseURL }) => {
+  await fixKeys(page)
+  const api = await open(page, baseURL!, {
+    'POST /api/chat': inOrder(notAnswered, (key) => answer(key, '둘째 답')),
+    [`POST /api/chat/turns/${KEY}/retry`]: (call) => answer(keyOf(call), '첫 답'),
+  })
+  await say(page, '첫 말')
+  await expect(page.getByText('답하지 못했어요')).toBeVisible()
+  await say(page, '둘째 말')
+  await expect(bubbles(page)).toContainText(['첫 말', '둘째 말', '둘째 답'])
+  const retry = page.getByRole('button', { name: '다시 시도' })
+  expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  await retry.click()
+  await expect(bubbles(page)).toContainText(['첫 말', '첫 답', '둘째 말', '둘째 답'])
+  await expect(retry).toHaveCount(0)
+  expect(api.callsTo(`POST /api/chat/turns/${KEY}/retry`)).toHaveLength(1)
+  expect(api.callsTo('POST /api/chat')).toHaveLength(2)
   expectNoStrayRequests(api, baseURL!)
 })

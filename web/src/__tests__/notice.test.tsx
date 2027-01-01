@@ -304,6 +304,17 @@ describe('잠금 속성 — 채팅 입력·칩 답변 (jsdom 이 보장하는 �
     expect(input().value).toBe('안녕') // 입력 중이던 글자는 지우지 않는다
   })
 
+  it('잠긴 동안에는 답하지 못한 말의 "다시 시도" 도 누를 수 없다', async () => {
+    const failed = { key: 'k1', status: 'failed', error: 'busy', retry_until: '2999-01-01T00:00:00Z' }
+    install({
+      'GET /api/auth/me': () => json(ME_NOTICE),
+      'GET /api/chat/history?limit=50': () =>
+        json([{ id: 1, role: 'user', content: '안녕', question_id: null, created_at: '2026-12-30T09:00:00Z', turn: failed }]),
+    })
+    render(<App />)
+    expect(await screen.findByRole('button', { name: '다시 시도' })).toBeDisabled()
+  })
+
   it('잠금이 없으면 같은 Enter 처리기가 POST /chat 을 1번 보낸다 (가드가 잠금 값만 본다)', async () => {
     const fetchFn = install({
       'GET /api/auth/me': () => json(ME_OK),
