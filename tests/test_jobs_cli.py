@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import timedelta
 
 import pytest
 
@@ -27,6 +28,7 @@ pytestmark = pytest.mark.dbtest
 def account(db_engine):
     rows("DELETE FROM jobs")
     rows("DELETE FROM worker_heartbeat")
+    rows("DELETE FROM turns")
     user_id = f"cli-{uuid.uuid4().hex[:12]}"
     create_account(user_id)
     yield user_id
@@ -62,8 +64,54 @@ def test_status_of_an_empty_queue_with_no_worker(account, capsys):
             "waiting_for_notice": 0,
             "longest_wait_seconds": None,
             "dead": [],
+            "turns": {
+                "queued": 0,
+                "running": 0,
+                "past_lease": 0,
+                "longest_wait_seconds": None,
+                "failed_last_day": {},
+            },
         },
     )
+
+
+def test_status_shows_waiting_stuck_and_failed_messages(account, capsys):
+    others = [f"cli-{uuid.uuid4().hex[:12]}" for _ in range(2)]
+    create_account(others[0])
+    create_account(others[1], notice_version=None)
+
+    def add_turn(user_id, status, ago, error=None):
+        rows(
+            "INSERT INTO turns"
+            " (user_id, request_key, kind, status, lease_until, error_code, received_at, queued_at, finished_at)"
+            " VALUES (:u, gen_random_uuid(), 'chat', :s, CASE WHEN :s = 'running' THEN now() - interval '1 second' END,"
+            " :e, now() - :ago, now() - :ago, CASE WHEN :s = 'failed' THEN now() - :ago END)",
+            u=user_id,
+            s=status,
+            e=error,
+            ago=ago,
+        )
+
+    try:
+        add_turn(account, "running", timedelta(seconds=200))
+        add_turn(account, "queued", timedelta(seconds=100))
+        add_turn(others[0], "queued", timedelta(seconds=50))
+        add_turn(others[1], "queued", timedelta(seconds=900))
+        for error, ago in [("busy", 1), ("ai_unavailable", 2), ("ai_unavailable", 3), ("gave_up", 25)]:
+            add_turn(others[0], "failed", timedelta(hours=ago), error)
+        _, shown = run(capsys, "status")
+    finally:
+        for user_id in others:
+            delete_account(user_id)
+
+    waited = shown["turns"].pop("longest_wait_seconds")
+    assert 200 <= waited <= 205
+    assert shown["turns"] == {
+        "queued": 3,
+        "running": 1,
+        "past_lease": 1,
+        "failed_last_day": {"ai_unavailable": 2, "busy": 1},
+    }
 
 
 def test_status_shows_the_backlog_the_worker_and_why_a_job_died(account, dead_job, capsys):
