@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, TypeVar
 
@@ -58,7 +58,8 @@ class OutsideAi:
         def call() -> Judgement:
             return (self.judging or judge_step.judge_from_env()).judge(mention, utterance, candidates)
 
-        return self._ask("judge", judge_step.build_prompt(mention, utterance, candidates), call)
+        who_they_are = [replace(candidate, aliases=[]) for candidate in candidates]
+        return self._ask("judge", judge_step.build_prompt(mention, utterance, who_they_are), call)
 
     def answer(self, question: str, evidence: PersonCardOut, now: datetime) -> QueryAnswer:
         def call() -> QueryAnswer:

@@ -87,6 +87,7 @@ from app.auth.routes import router as auth_router
 from app.briefing.scheduler import start_scheduler_task
 from app.db.session import SessionLocal
 from app.observability import RequestLogMiddleware, response_headers
+from app.outside import TooManyAsks
 from app.settings import LIMITS, briefing_scheduler_enabled, mcp_enabled, push_dev_page_enabled
 from app.turns import add_turns
 from app.tools.types import (
@@ -276,6 +277,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(ConfirmationRequired, _confirmation_required_handler)
     app.add_exception_handler(ToolError, _tool_error_handler)
     app.add_exception_handler(ServerBusy, _server_busy_handler)
+    app.add_exception_handler(TooManyAsks, _server_busy_handler)
     app.add_exception_handler(OperationalError, _database_error_handler)
     app.add_exception_handler(Exception, _unhandled_exception_handler)
 
