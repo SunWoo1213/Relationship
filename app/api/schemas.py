@@ -45,6 +45,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -115,18 +116,20 @@ class AnswerOut(BaseModel):
     trace_ids: list[int] = Field(default_factory=list)
 
 
-class ChatOut(BaseModel):
-    """`POST /chat` 응답 -- `app.agent.types.TurnResult.to_dict()` 를 그대로
-    옮긴다(모듈 docstring 참고). `stop_reason` ∈ `{"ask_user","limit",None}`
-    (U5 03-log). `pending_question` 이 `None` 이면 그 턴은 되묻기 없이
-    끝난 것이다."""
+class TurnOut(BaseModel):
+    key: UUID
+    status: Literal["queued", "running", "done", "failed"]
+    error: Literal["ai_unavailable", "turn_failed", "busy", "internal_error", "gave_up"] | None
 
-    reply: str
+
+class ChatOut(BaseModel):
+    turn: TurnOut
+    reply: str | None
     session_id: str
-    stored: StoredOut
-    pending_question: ChatPendingQuestionOut | None = None
-    stop_reason: str | None = None
-    trace_ids: list[int] = Field(default_factory=list)
+    stored: StoredOut | None
+    pending_question: ChatPendingQuestionOut | None
+    stop_reason: str | None
+    trace_ids: list[int]
 
 
 # ---------------------------------------------------------------------------
@@ -144,6 +147,7 @@ class ChatHistoryItemOut(BaseModel):
     content: str
     question_id: int | None
     created_at: datetime
+    turn: TurnOut | None
 
 
 # ---------------------------------------------------------------------------

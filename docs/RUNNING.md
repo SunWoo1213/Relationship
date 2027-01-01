@@ -131,20 +131,34 @@ curl -X POST http://localhost:8000/answers/1 \
 | 409 | 이미 답했거나(already_answered) 24시간이 지나 만료됨(expired) |
 | 422 | 저장된 `options` 밖의 답, 요청 본문 형식 오류 |
 
-`POST /chat`으로 발화 한 건을 보내면 인식(LLM 1회로 `tool_calls` 제안) → 게이트(화이트리스트·인자 스키마·`person_id` 직접 지정 금지·개수 상한) → 해석(엔티티 해석 4단계) → 기록 → 응답이 그 요청 하나 안에서 돈다. 헤더 `X-Session-Id`가 없으면 서버가 발급해 응답의 `session_id`로 돌려준다:
+`POST /chat`으로 발화 한 건을 보내면 인식(LLM 1회로 `tool_calls` 제안) → 게이트(화이트리스트·인자 스키마·`person_id` 직접 지정 금지·개수 상한) → 해석(엔티티 해석 4단계) → 기록 → 응답이 그 요청 하나 안에서 돈다. 헤더 `Idempotency-Key`는 꼭 있어야 한다. 말 하나에 새 UUID 하나다. 같은 키로 다시 보내면 새로 저장하지 않고 그 말의 지금 상태를 돌려준다:
 
 ```bash
 curl -X POST http://localhost:8000/chat \
   -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuidgen)" \
   -d '{"utterance": "어제 민수랑 저녁 먹었어"}'
 ```
 
-기대 출력(요약): `{"session_id": "...", "reply": "...", "stored": {"persons": 0, "events": 1, "schedules": 0}, "pending_question": null, "stop_reason": null}`(`stored` 는 그 턴에 실제로 늘어난 행 수 — 정수 3개) — 인물이 처음 언급됐거나 동일 인물 여부가 애매하면 `pending_question`에 `question_id`·`options`가 함께 온다(확신도가 `T_merge` 미만이면 자동으로 합치지 않고 되묻는다).
+기대 출력(요약): `{"turn": {"key": "...", "status": "done", "error": null}, "session_id": "...", "reply": "...", "stored": {"persons": 0, "events": 1, "schedules": 0}, "pending_question": null, "stop_reason": null}`(`stored` 는 그 턴에 실제로 늘어난 행 수 — 정수 3개. AI 가 답하지 못했으면 `turn.status` 가 `failed` 이고 `reply`·`stored` 는 `null`) — 인물이 처음 언급됐거나 동일 인물 여부가 애매하면 `pending_question`에 `question_id`·`options`가 함께 온다(확신도가 `T_merge` 미만이면 자동으로 합치지 않고 되묻는다).
+
+`GET /chat/turns/{key}` 는 그 말이 어떻게 됐는지만 묻는다. AI 를 부르지 않고 아무것도 저장하지 않는다:
+
+```bash
+curl http://localhost:8000/chat/turns/<보낸 키>
+```
+
+| `POST /chat` 의 상태 코드 | 의미 |
+|---|---|
+| 200 | 끝났다. `turn.status` 가 `done` 또는 `failed` |
+| 202 | 같은 키의 말이 아직 도는 중이다. `Retry-After` 초 뒤 `GET /chat/turns/{key}` |
+| 400 | `idempotency_key_missing`(키가 없음) · `idempotency_key_invalid`(따옴표 없는 UUID 가 아님) |
+| 422 | `idempotency_key_reused`(같은 키에 다른 말), 요청 본문 형식 오류 |
 
 기록이 아니라 **인물을 묻는 발화**(조회, CR-004 · D16)도 같은 엔드포인트로 보낸다 — 인식 단계가 `intent="query"` 로 분류하면 아무것도 저장하지 않고 인물 카드의 기록된 사실로만 답한다:
 
 ```bash
-curl -X POST http://localhost:8000/chat -H "Content-Type: application/json" -d '{"utterance": "박선우 과장님 어떤 분이었지?"}'
+curl -X POST http://localhost:8000/chat -H "Content-Type: application/json" -H "Idempotency-Key: $(uuidgen)" -d '{"utterance": "박선우 과장님 어떤 분이었지?"}'
 ```
 
 기대 출력(요약): `{"session_id": "...", "reply": "기록된 사실을 재진술한 답 + 자세한 건 인물 화면에서 볼 수 있어요.", "stored": {"persons": 0, "events": 0, "schedules": 0}, "pending_question": null, "stop_reason": null}` — 기록에 없는 인물이면 `reply` 가 `"박선우"에 대한 기록이 없어요.` 이고 새 인물을 만들지 않는다. 후보가 애매하면 `pending_question`(identity)이 오고, `POST /answers/{id}` 로 고르면 그 인물 카드로 답한다(이때도 `stored` 는 전부 0).

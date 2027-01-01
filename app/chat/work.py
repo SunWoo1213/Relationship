@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.agent import Proposer, run_turn
+from app.agent.types import LOOP_TRACE_TOOL_NAME, STEP_LOOP_ERROR
+from app.ai_log import reason
+from app.chat import turns
+from app.chat.history import chat_session_id
+from app.db.models import AgentTrace
+from app.db.session import lost_to_contention
+from app.embedding import EmbedderCallable, EmbeddingProvider
+from app.er import Judge
+from app.er.types import JudgeUnavailable
+from app.jobs.store import lock_account
+from app.outside import Answers, Sessions, TooManyAsks
+from app.outside_ai import TURN_FAILURES, OutsideAi
+from app.tools.context import TRACE_MAX_STRING, ToolContext
+from app.turns import replay_turn
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Providers:
+    proposer: Proposer | None
+    judge: Judge | None
+    embedder: EmbeddingProvider | EmbedderCallable | None
+
+
+def trace_failure(session: Session, session_id: str, utterance: str, error: Exception) -> AgentTrace:
+    trace = AgentTrace(
+        session_id=session_id,
+        step=STEP_LOOP_ERROR,
+        tool_name=LOOP_TRACE_TOOL_NAME,
+        input={"utterance": utterance[:TRACE_MAX_STRING]},
+        output={"error": type(error).__name__, "message": str(error)[:TRACE_MAX_STRING]},
+        tokens_in=0,
+        tokens_out=0,
+    )
+    session.add(trace)
+    session.flush()
+    return trace
+
+
+def _run(turn: turns.ClaimedTurn, sessions: Sessions, providers: Providers) -> None:
+    def body(session: Session, answers: Answers) -> None:
+        lock_account(session, turn.user_id)
+        ai = OutsideAi(answers, providers.proposer, providers.judge, providers.embedder)
+        ctx = ToolContext(
+            session=session,
+            session_id=chat_session_id(turn.user_id),
+            user_id=turn.user_id,
+            embedder=ai.embed if providers.embedder else None,
+            received_at=turn.received_at,
+        )
+        done = run_turn(ctx, turn.utterance, proposer=ai, judge=ai, answerer=ai)
+        turns.finish(session, turn, done)
+
+    replay_turn(sessions, body, lambda session: turns.count_ai_call(session, turn))
+
+
+def _error_code(error: Exception) -> str:
+    if isinstance(error, JudgeUnavailable):
+        return "ai_unavailable"
+    if isinstance(error, TURN_FAILURES):
+        return "turn_failed"
+    if isinstance(error, TooManyAsks) or lost_to_contention(error):
+        return "busy"
+    return "internal_error"
+
+
+def _record_failure(turn: turns.ClaimedTurn, sessions: Sessions, error: Exception) -> None:
+    fields = {"step": "turn", "turn_id": turn.id, "attempt": turn.attempt, **reason(error)}
+    logger.warning("step_failed", exc_info=error, extra={"fields": fields})
+    with sessions() as session:
+        turns.fail(session, turn, _error_code(error))
+        if isinstance(error, TURN_FAILURES):
+            trace_failure(session, chat_session_id(turn.user_id), turn.utterance, error)
+
+
+def run(turn: turns.ClaimedTurn, sessions: Sessions, providers: Providers) -> None:
+    try:
+        try:
+            _run(turn, sessions, providers)
+        except turns.TurnLost:
+            raise
+        except Exception as error:
+            _record_failure(turn, sessions, error)
+    except turns.TurnLost:
+        logger.warning("turn_lost", extra={"fields": {"turn_id": turn.id, "attempt": turn.attempt}})
+
+
+def run_next(user_id: str, sessions: Sessions, providers: Providers) -> bool:
+    try:
+        with sessions() as session:
+            turn = turns.claim(session, user_id)
+    except IntegrityError:
+        return False
+    if turn is None:
+        return False
+    run(turn, sessions, providers)
+    return True

@@ -1,10 +1,10 @@
 """Refs: P2-tools U8 R6 R7 D1 D2 S3.4 -- FastAPI 라우트(`GET /health`,
-`POST /answers/{question_id}`, `POST /chat`, `POST /briefings/run`).
+`POST /answers/{question_id}`, `POST /briefings/run`). `/chat` 과 그 아래는 `app/api/chat.py`.
 
 이 모듈은 도메인 예외를 잡지 않는다 -- 예외가 나면 그대로 올라가
 `app/main.py` 의 예외 핸들러(결정 11 "예외 매핑은 한 곳에서")가 처리한다.
 유일한 예외는 `GET /health` 의 `alembic_version` 조회 실패(테이블 없음)를
-그 자리에서 `None` 으로 흡수하는 것과, `POST /chat`·`POST /answers/{id}`
+그 자리에서 `None` 으로 흡수하는 것과, `POST /answers/{id}`
 가 루프 예외를 결정 G·H(01-plan U6/U7)에 따라 직접 삼키는 것뿐이다 --
 둘 다 "판정"이 아니라 정해진 규약대로 흡수하는 것이다. `POST
 /briefings/run`(P6-briefing U6, 아래 절)은 이 둘과 달리 예외를 전혀
@@ -72,14 +72,14 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.agent import Proposer, resume_turn, run_turn
-from app.agent.types import LOOP_TRACE_TOOL_NAME, STEP_LOOP_ERROR
+from app.agent import resume_turn
+from app.api.chat import router as chat_router
 from app.api.deps import (
     build_briefing_ctx,
     build_chat_ctx,
@@ -89,8 +89,8 @@ from app.api.deps import (
     get_judge,
     get_notifier,
     get_now,
-    get_proposer,
     get_received_at,
+    get_turn_pool,
     load_resume_input,
     turn_user,
 )
@@ -102,9 +102,6 @@ from app.api.schemas import (
     BriefingRunIn,
     BriefingRunOut,
     BriefingSkippedOut,
-    ChatHistoryItemOut,
-    ChatIn,
-    ChatOut,
     ChatPendingQuestionOut,
     EventRawOut,
     FactSourcesOut,
@@ -125,13 +122,9 @@ from app.api.read import (
 )
 from app.auth.deps import current_user, require_notice
 from app.briefing import BriefingComposer, Notifier, run_briefings
-from app.chat.history import (
-    HISTORY_DEFAULT_LIMIT,
-    HISTORY_MAX_LIMIT,
-    append as append_chat_message,
-    recent as recent_chat_messages,
-)
-from app.db.models import AgentTrace, User
+from app.chat.history import append as append_chat_message
+from app.chat.work import trace_failure
+from app.db.models import User
 from app.db.session import RequestSession, get_sessions
 from app.embedding import EmbeddingProvider
 from app.er import Judge, JudgeUnavailable
@@ -141,13 +134,13 @@ from app.outside import Answers, Sessions
 from app.outside_ai import TURN_FAILURES, OutsideAi
 from app.push import VAPID_PARTIAL, save_subscription
 from app.settings import vapid_config
-from app.tools.context import TRACE_MAX_STRING, ToolContext
 from app.tools.questions import answer_question, list_pending
 from app.turns import TurnPool, replay_turn
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+router.include_router(chat_router)
 
 #: 결정 G -- 루프 예외를 삼켰을 때 보이는 한 줄. 감정·고민 상담 문장이 아니라
 #: "지금은 처리하지 못했다"는 사실만 말한다(원칙7 경계 문장과 같은 방향).
@@ -185,9 +178,9 @@ def health(session: RequestSession) -> HealthOut | JSONResponse:
 async def submit_answer(
     question_id: int,
     body: AnswerIn,
-    request: Request,
     received_at: datetime = Depends(get_received_at),
     user: User = Depends(turn_user),
+    turns: TurnPool = Depends(get_turn_pool),
     sessions: Sessions = Depends(get_sessions),
     judge: Judge | None = Depends(get_judge),
     embedder: EmbeddingProvider | None = Depends(get_embedder),
@@ -204,7 +197,8 @@ async def submit_answer(
             with session.begin_nested():
                 resumed = resume_turn(ctx, resume_input, question_id=question_id, judge=ai, answerer=ai)
         except TURN_FAILURES as exc:
-            error_trace = _record_loop_error(ctx, body.answer, exc)
+            log_step_failed(logger, "turn", exc, str(exc) if isinstance(exc, JudgeUnavailable) else None)
+            error_trace = trace_failure(session, ctx.session_id, body.answer, exc)
             append_chat_message(session, user.id, "assistant", _LOOP_ERROR_REPLY)
             return AnswerOut(
                 question_id=result.question_id,
@@ -242,82 +236,7 @@ async def submit_answer(
         )
         return answer_out
 
-    turns: TurnPool = request.app.state.turns
     return await turns.run(sessions, lambda seated: replay_turn(seated, turn))
-
-
-def _record_loop_error(ctx: ToolContext, utterance: str, exc: Exception) -> AgentTrace:
-    log_step_failed(logger, "turn", exc, str(exc) if isinstance(exc, JudgeUnavailable) else None)
-    trace = AgentTrace(
-        session_id=ctx.session_id,
-        step=STEP_LOOP_ERROR,
-        tool_name=LOOP_TRACE_TOOL_NAME,
-        input={"utterance": utterance[:TRACE_MAX_STRING]},
-        output={"error": type(exc).__name__, "message": str(exc)[:TRACE_MAX_STRING]},
-        tokens_in=0,
-        tokens_out=0,
-    )
-    ctx.session.add(trace)
-    ctx.session.flush()
-    return trace
-
-
-@router.post("/chat", response_model=ChatOut)
-async def chat(
-    body: ChatIn,
-    request: Request,
-    received_at: datetime = Depends(get_received_at),
-    user: User = Depends(turn_user),
-    sessions: Sessions = Depends(get_sessions),
-    proposer: Proposer | None = Depends(get_proposer),
-    judge: Judge | None = Depends(get_judge),
-    embedder: EmbeddingProvider | None = Depends(get_embedder),
-) -> ChatOut:
-    def turn(session: Session, answers: Answers) -> ChatOut:
-        job_store.lock_account(session, user.id)
-        ai = OutsideAi(answers, proposer, judge, embedder)
-        ctx = build_chat_ctx(session, user, ai.embed if embedder else None, received_at)
-        append_chat_message(session, user.id, "user", body.utterance)
-        try:
-            with session.begin_nested():
-                done = run_turn(ctx, body.utterance, proposer=ai, judge=ai, answerer=ai)
-        except TURN_FAILURES as exc:
-            error_trace = _record_loop_error(ctx, body.utterance, exc)
-            append_chat_message(session, user.id, "assistant", _LOOP_ERROR_REPLY)
-            return ChatOut(
-                reply=_LOOP_ERROR_REPLY,
-                session_id=ctx.session_id,
-                stored=StoredOut(persons=0, events=0, schedules=0),
-                pending_question=None,
-                stop_reason=None,
-                trace_ids=[error_trace.id],
-            )
-        chat_out = ChatOut.model_validate(done.to_dict())
-        append_chat_message(
-            session,
-            user.id,
-            "assistant",
-            chat_out.reply,
-            question_id=(
-                chat_out.pending_question.question_id if chat_out.pending_question is not None else None
-            ),
-        )
-        return chat_out
-
-    turns: TurnPool = request.app.state.turns
-    return await turns.run(sessions, lambda seated: replay_turn(seated, turn))
-
-
-@router.get("/chat/history", response_model=list[ChatHistoryItemOut])
-def read_chat_history(
-    session: RequestSession,
-    limit: int = Query(HISTORY_DEFAULT_LIMIT, ge=1, le=HISTORY_MAX_LIMIT),
-    user: User = Depends(current_user),
-) -> list[ChatHistoryItemOut]:
-    return [
-        ChatHistoryItemOut.model_validate(row, from_attributes=True)
-        for row in recent_chat_messages(session, user.id, limit)
-    ]
 
 
 @router.post("/briefings/run", response_model=BriefingRunOut)

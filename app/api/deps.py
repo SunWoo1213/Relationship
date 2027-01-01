@@ -104,6 +104,8 @@ from sqlalchemy.orm import Session
 from app.agent import Proposer, ResumeInput
 from app.auth.deps import current_user, get_auth_now, require_notice
 from app.briefing import BriefingComposer, Notifier, composer_from_env
+from app.chat.history import chat_session_id
+from app.chat.work import Providers
 from app.db.models import PendingQuestion, User
 from app.db.session import RequestSession, get_sessions
 from app.db.session import get_session as get_session
@@ -117,12 +119,6 @@ from app.turns import TurnPool
 
 # `get_session` 은 `app.db.session` 에서 온 같은 객체다(모듈 docstring) -- 기존 import 경로
 # (`from app.api.deps import get_session`)와 `app.dependency_overrides` 키를 그대로 지킨다.
-
-
-def chat_session_id(user_id: str) -> str:
-    """계정마다 채팅방 하나 -- 대화 `session_id` 는 서버가 계정에서 만든다(결정 S).
-    클라이언트가 보낸 헤더 값은 어디에서도 쓰지 않는다."""
-    return f"chat:{user_id}"
 
 
 def build_ctx(
@@ -148,8 +144,13 @@ async def get_received_at() -> datetime:
     return datetime.now(timezone.utc)
 
 
+async def get_turn_pool(request: Request) -> TurnPool:
+    return request.app.state.turns
+
+
 async def turn_user(
     request: Request,
+    turns: TurnPool = Depends(get_turn_pool),
     sessions: Sessions = Depends(get_sessions),
     now: Callable[[], datetime] = Depends(get_auth_now),
 ) -> User:
@@ -157,7 +158,6 @@ async def turn_user(
         with seated() as session:
             return require_notice(current_user(request, session, now))
 
-    turns: TurnPool = request.app.state.turns
     return await turns.run(sessions, log_in)
 
 
@@ -244,6 +244,14 @@ def get_embedder() -> EmbeddingProvider | None:
     실제 OpenAI 호출 없이 네트워크 0 으로 돈다(`get_proposer()`/
     `get_judge()` 와 같은 관례)."""
     return _embedder_from_env()
+
+
+def get_providers(
+    proposer: Proposer | None = Depends(get_proposer),
+    judge: Judge | None = Depends(get_judge),
+    embedder: EmbeddingProvider | None = Depends(get_embedder),
+) -> Providers:
+    return Providers(proposer, judge, embedder)
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+from collections.abc import Collection
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import func, select, text, update
+from sqlalchemy.orm import Session
+
+from app.agent import TurnResult
+from app.chat.history import append
+from app.db.models import Turn
+from app.settings import LIMITS, PRIVACY_NOTICE_VERSION
+
+
+class TurnLost(Exception):
+    pass
+
+
+class KeyReused(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class ClaimedTurn:
+    id: int
+    attempt: int
+    user_id: str
+    received_at: datetime
+    utterance: str
+
+
+def accept(session: Session, user_id: str, key: UUID, utterance: str, received_at: datetime) -> bool:
+    turn_id = session.execute(
+        text(
+            "INSERT INTO turns (user_id, request_key, kind, received_at) VALUES (:u, :k, 'chat', :r)"
+            " ON CONFLICT DO NOTHING RETURNING id"
+        ),
+        {"u": user_id, "k": key, "r": received_at},
+    ).scalar_one_or_none()
+    if turn_id is not None:
+        append(session, user_id, "user", utterance, turn_id=turn_id)
+        return True
+    already_said = session.execute(
+        text(
+            "SELECT m.content FROM turns t JOIN chat_messages m ON m.turn_id = t.id AND m.role = 'user'"
+            " WHERE t.user_id = :u AND t.request_key = :k AND t.kind = 'chat'"
+        ),
+        {"u": user_id, "k": key},
+    ).scalar_one_or_none()
+    if already_said != utterance:
+        raise KeyReused
+    return False
+
+
+def find(session: Session, user_id: str, key: UUID) -> Turn | None:
+    return session.scalar(select(Turn).where(Turn.user_id == user_id, Turn.request_key == key))
+
+
+def by_id(session: Session, turn_ids: Collection[int | None]) -> dict[int, Turn]:
+    return {turn.id: turn for turn in session.scalars(select(Turn).where(Turn.id.in_(turn_ids)))}
+
+
+def claim(session: Session, user_id: str) -> ClaimedTurn | None:
+    row = session.execute(
+        text(
+            "UPDATE turns SET status = 'running', attempt = attempt + 1, tries = tries + 1,"
+            " lease_until = clock_timestamp() + make_interval(secs => :lease)"
+            " FROM chat_messages m"
+            " WHERE m.turn_id = turns.id AND m.role = 'user' AND turns.id = ("
+            "  SELECT t.id FROM turns t"
+            "  JOIN users u ON u.id = t.user_id AND u.privacy_notice_version >= :notice"
+            "  WHERE t.user_id = :u AND t.status = 'queued'"
+            "  AND NOT EXISTS (SELECT 1 FROM turns r WHERE r.user_id = t.user_id AND r.status = 'running')"
+            "  ORDER BY t.id LIMIT 1 FOR UPDATE OF t)"
+            " RETURNING turns.id, turns.attempt, turns.user_id, turns.received_at, m.content"
+        ),
+        {"lease": LIMITS.turn_lease_seconds, "notice": PRIVACY_NOTICE_VERSION, "u": user_id},
+    ).one_or_none()
+    return None if row is None else ClaimedTurn(*row)
+
+
+def _change_mine(session: Session, turn: ClaimedTurn, **changes: Any) -> None:
+    mine = session.scalar(
+        update(Turn)
+        .where(Turn.id == turn.id, Turn.attempt == turn.attempt, Turn.status == "running")
+        .values(**changes)
+        .returning(Turn.id)
+    )
+    if mine is None:
+        raise TurnLost
+
+
+def count_ai_call(session: Session, turn: ClaimedTurn) -> None:
+    lease = func.make_interval(0, 0, 0, 0, 0, 0, LIMITS.turn_lease_seconds)
+    _change_mine(session, turn, ai_calls=Turn.ai_calls + 1, lease_until=func.clock_timestamp() + lease)
+
+
+def finish(session: Session, turn: ClaimedTurn, done: TurnResult) -> None:
+    _change_mine(
+        session,
+        turn,
+        status="done",
+        lease_until=None,
+        finished_at=func.clock_timestamp(),
+        result={"stored": done.stored.to_dict(), "stop_reason": done.stop_reason, "trace_ids": done.trace_ids},
+    )
+    session.execute(
+        text(
+            "INSERT INTO chat_messages (user_id, role, content, question_id, turn_id, created_at)"
+            " SELECT user_id, 'assistant', :reply, :question_id, turn_id, created_at"
+            " FROM chat_messages WHERE turn_id = :turn_id AND role = 'user'"
+        ),
+        {
+            "reply": done.reply,
+            "question_id": done.pending_question.question_id if done.pending_question else None,
+            "turn_id": turn.id,
+        },
+    )
+
+
+def fail(session: Session, turn: ClaimedTurn, error_code: str) -> None:
+    _change_mine(
+        session,
+        turn,
+        status="failed",
+        lease_until=None,
+        finished_at=func.clock_timestamp(),
+        error_code=error_code,
+    )

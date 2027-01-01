@@ -75,7 +75,6 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from psycopg.errors import DeadlockDetected, LockNotAvailable, QueryCanceled
 from sqlalchemy.exc import OperationalError
 from starlette.routing import Route
 
@@ -85,7 +84,7 @@ from app.auth.deps import get_auth_now
 from app.auth.origin import OriginCheckMiddleware
 from app.auth.routes import router as auth_router
 from app.briefing.scheduler import start_scheduler_task
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, lost_to_contention
 from app.observability import RequestLogMiddleware, response_headers
 from app.outside import TooManyAsks
 from app.settings import LIMITS, briefing_scheduler_enabled, mcp_enabled, push_dev_page_enabled
@@ -211,9 +210,8 @@ def _server_busy_handler(request: Request, exc: Exception) -> JSONResponse:
 
 
 def _database_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    cause = getattr(exc, "orig", None)
-    if isinstance(cause, (DeadlockDetected, LockNotAvailable, QueryCanceled)):
-        return _busy_response(type(cause).__name__)
+    if lost_to_contention(exc):
+        return _busy_response(type(getattr(exc, "orig", None)).__name__)
     raise exc
 
 

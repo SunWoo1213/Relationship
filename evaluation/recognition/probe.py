@@ -33,6 +33,7 @@ import secrets
 import subprocess
 import sys
 import time
+import uuid
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -173,8 +174,12 @@ def require_requested_model(traces: dict[int, dict[str, Any]]) -> None:
             )
 
 
+def post_chat(c: httpx.Client, utterance: str) -> httpx.Response:
+    return c.post("/chat", json={"utterance": utterance}, headers={"Idempotency-Key": str(uuid.uuid4())})
+
+
 def chat_turn(c: httpx.Client, utterance: str, container: str) -> dict[str, Any]:
-    r = c.post("/chat", json={"utterance": utterance})
+    r = post_chat(c, utterance)
     rec: dict[str, Any] = {"status": r.status_code}
     if r.status_code != 200:
         rec["error"] = r.text[:300]
@@ -245,7 +250,7 @@ def setup_answer_card(c: httpx.Client, spec: dict[str, Any], utterances: list[st
     이후 새 인물 칩은 "아니요"(중복 인물 방지), 같은 사람 확인은 후보 이름(첫 선택지)."""
 
     for utt in utterances:
-        d = c.post("/chat", json={"utterance": utt}).json()
+        d = post_chat(c, utt).json()
         steps = []
         pq = d.get("pending_question")
         while pq:

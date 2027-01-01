@@ -22,7 +22,9 @@ from contextlib import contextmanager
 from typing import Annotated
 
 from fastapi import Depends
+from psycopg.errors import DeadlockDetected, LockNotAvailable, QueryCanceled
 from sqlalchemy import Engine, create_engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.admission import admit
@@ -108,6 +110,12 @@ def session_scope() -> Iterator[Session]:
         raise
     finally:
         session.close()
+
+
+def lost_to_contention(error: Exception) -> bool:
+    return isinstance(error, OperationalError) and isinstance(
+        error.orig, (DeadlockDetected, LockNotAvailable, QueryCanceled)
+    )
 
 
 def get_sessions() -> Sessions:
