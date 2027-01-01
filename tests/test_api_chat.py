@@ -16,7 +16,7 @@
 
 `app_and_client` 픽스처가 `app.dependency_overrides[get_embedder]` 를
 `fake_embedder`(결정적, 네트워크 0)로 **기본 오버라이드**한다(U6 추가
-수정, 사용자 승인) -- `build_chat_ctx()` 가 더 이상 `_embedder_from_env()`
+수정, 사용자 승인) -- `build_chat_ctx()` 가 더 이상 `embedder_from_env()`
 를 스스로 부르지 않고 `routes.chat` 이 `Depends(get_embedder)` 로 받은
 값을 그대로 넘기므로, 이 오버라이드가 없으면 `OPENAI_API_KEY` 가 없는
 개발 환경에서는 `embedder=None` 이 되어(임베딩 신호가 빠져 merge 문턱을

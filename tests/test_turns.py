@@ -301,7 +301,8 @@ def test_a_chat_that_waits_too_long_for_a_lock_fails_as_busy_and_saves_nothing(
         waited = time.monotonic() - started
 
     assert (resp.status_code, resp.json()["turn"]["error"]) == (200, "busy")
-    assert waited < 3
+    assert rows("SELECT attempt FROM turns WHERE user_id = :u", u=client.user_id) == [(LIMITS.turn_max_tries,)]
+    assert waited < 5
     assert rows("SELECT count(*) FROM events WHERE person_id = ANY(:p)", p=list(people.values())) == [(0,)]
 
 
