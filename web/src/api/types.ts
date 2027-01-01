@@ -81,6 +81,7 @@ export interface TurnOut {
   key: string
   status: 'queued' | 'running' | 'done' | 'failed'
   error: 'ai_unavailable' | 'turn_failed' | 'busy' | 'internal_error' | 'gave_up' | null
+  retry_until: IsoDateTime | null
 }
 
 export interface ChatOut {

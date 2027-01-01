@@ -96,14 +96,13 @@ function readErrorCode(body: unknown): string | null {
   return typeof code === 'string' ? code : null
 }
 
-export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
+async function request(path: string, options: RequestOptions = {}): Promise<Response> {
   const headers: Record<string, string> = { ...options.headers }
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
 
   const response = await fetch(`${API_BASE}${path}`, {
     method: options.method ?? 'GET',
     headers,
-    // 같은 출처 쿠키(로그인 세션)가 실린다. fetch 기본값이지만 의도를 드러내려 명시한다 (P9b 사실 12).
     credentials: 'same-origin',
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     signal: options.signal,
@@ -124,16 +123,33 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
     }
     throw new ApiError(response.status, code)
   }
-  // 204 는 본문이 없다 — 읽으면 예외가 난다 (P9b R-3).
+  return response
+}
+
+export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const response = await request(path, options)
   if (response.status === 204) return undefined as T
   return (await response.json()) as T
 }
 
 // --- 채팅 (POST /chat · POST /answers/{id} · GET /questions/pending · GET /chat/history) ---
 
-export function postChat(utterance: string, key: string): Promise<ChatOut> {
+export type TurnReply = { out: ChatOut } | { askAgainAfterMs: number }
+
+async function turnReply(path: string, options?: RequestOptions): Promise<TurnReply> {
+  const response = await request(path, options)
+  const out = (await response.json()) as ChatOut
+  if (out.turn.status === 'done' || out.turn.status === 'failed') return { out }
+  return { askAgainAfterMs: Number(response.headers.get('Retry-After')) * 1000 || 1000 }
+}
+
+export function postChat(utterance: string, key: string): Promise<TurnReply> {
   const body: ChatIn = { utterance }
-  return apiFetch<ChatOut>('/chat', { method: 'POST', body, headers: { 'Idempotency-Key': key } })
+  return turnReply('/chat', { method: 'POST', body, headers: { 'Idempotency-Key': key } })
+}
+
+export function getTurn(key: string): Promise<TurnReply> {
+  return turnReply(`/chat/turns/${key}`)
 }
 
 /** 마운트 때 불러오는 대화 기록 개수 (P9b 결정 I). 서버가 오래된 것 → 최근 순으로 준다. */
@@ -144,9 +160,9 @@ export function getChatHistory(limit: number = CHAT_HISTORY_LIMIT): Promise<Chat
   return apiFetch<ChatHistoryItemOut[]>(`/chat/history?limit=${limit}`)
 }
 
-export function postAnswer(questionId: number, answer: string, key: string): Promise<ChatOut> {
+export function postAnswer(questionId: number, answer: string, key: string): Promise<TurnReply> {
   const body: AnswerIn = { answer }
-  return apiFetch<ChatOut>(`/answers/${questionId}`, { method: 'POST', body, headers: { 'Idempotency-Key': key } })
+  return turnReply(`/answers/${questionId}`, { method: 'POST', body, headers: { 'Idempotency-Key': key } })
 }
 
 // --- 인물 (GET /persons · /persons/{id} · /events/{id}/raw · /persons/{id}/facts/{fact_id}/sources) ---

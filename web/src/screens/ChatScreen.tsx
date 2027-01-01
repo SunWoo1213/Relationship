@@ -5,14 +5,7 @@
 // 미답변 칩은 `GET /questions/pending` 이 원천이고, 기록의 질문 줄(question_id)에 같은 번호의 칩을 붙인다.
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { SendIcon } from 'lucide-react'
-import {
-  getChatHistory,
-  getPendingQuestions,
-  isNoticeRequiredError,
-  postAnswer,
-  postChat,
-  ApiError,
-} from '@/api/client'
+import { ApiError, getChatHistory, getPendingQuestions, isNoticeRequiredError } from '@/api/client'
 import type { ChatHistoryItemOut, ChatOut, ChatPendingQuestionOut, StoredOut } from '@/api/types'
 import { useNoticeRequired } from '@/auth'
 import NoticePanel, { NOTICE_LOCK_ID } from '@/components/NoticePanel'
@@ -20,6 +13,7 @@ import { notifyPersonsChanged } from '@/components/PersonsProvider'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { HREF } from '@/routes'
+import { answerTo, NotDelivered, type SentMessage } from '@/turns'
 
 /** 프론트가 만드는 고정 안내 문장(오류·빈 상태). 서버 메시지가 아니다. */
 export const NOTICE = {
@@ -29,7 +23,11 @@ export const NOTICE = {
   restoreFailed: '이전에 남은 질문을 불러오지 못했어요.',
   historyFailed: '이전 대화를 불러오지 못했어요.',
   personsLink: '인물 카드 보기',
-  turnFailed: '지금은 기억하지 못했어요. 잠시 뒤 다시 말씀해 주세요.',
+  answering: '답을 만드는 중',
+  notAnswered: '답하지 못했어요',
+  unsent: '보내지 못했어요',
+  resend: '다시 보내기',
+  tooMany: '앞에 보낸 말에 아직 답하고 있어요. 답이 오면 다시 보내 주세요.',
 } as const
 
 /** 입력창 자동 높이의 상한(px). */
@@ -45,21 +43,22 @@ interface QuestionState {
   notice: string | null
 }
 
+type Progress = 'sending' | 'unsent' | 'answering' | 'answered' | 'failed'
+
+interface SentTurn {
+  key: string
+  questionId: number | null
+  progress: Progress
+}
+
 interface Message {
   key: number
   role: 'user' | 'bot'
   text: string
+  turn?: SentTurn
   question?: QuestionState
   /** 카드 화면으로 가는 링크를 붙일지(저장된 인물·사건이 있을 때). */
   link?: boolean
-}
-
-function isServerFailure(error: unknown): boolean {
-  return error instanceof ApiError && error.status >= 500
-}
-
-function mayHaveBeenSaved(error: unknown): boolean {
-  return isServerFailure(error) && (error as ApiError).code !== 'busy'
 }
 
 function hasStored(stored: StoredOut | null): boolean {
@@ -70,17 +69,19 @@ function toQuestion(q: ChatPendingQuestionOut): QuestionState {
   return { id: q.question_id, options: q.options, selected: null, closed: false, notice: null }
 }
 
-/**
- * 기록 한 줄 → 화면 메시지. 문장(content)은 서버가 준 그대로다.
- * assistant 줄의 question_id 가 미답변 질문과 같으면 그 질문의 칩을 붙인다(한 질문에 한 번만).
- */
 function toHistoryMessage(
   item: ChatHistoryItemOut,
   pending: Map<number, ChatPendingQuestionOut>,
   attached: Set<number>,
   key: number,
 ): Message {
-  if (item.role === 'user') return { key, role: 'user', text: item.content }
+  if (item.role === 'user') {
+    const turn: SentTurn | undefined =
+      item.turn?.status === 'failed'
+        ? { key: item.turn.key, questionId: item.question_id, progress: 'failed' }
+        : undefined
+    return { key, role: 'user', text: item.content, turn }
+  }
   const q = item.question_id === null ? undefined : pending.get(item.question_id)
   if (q && !attached.has(q.question_id)) {
     attached.add(q.question_id)
@@ -89,9 +90,9 @@ function toHistoryMessage(
   return { key, role: 'bot', text: item.content }
 }
 
-function TypingDots() {
+function Answering() {
   return (
-    <div className="flex items-center gap-1 py-2" role="status" aria-label="응답 대기 중" data-testid="typing">
+    <div className="flex items-center gap-1 py-2 text-sm text-muted-foreground" role="status" data-testid="typing">
       {[0, 1, 2].map((i) => (
         <span
           key={i}
@@ -99,6 +100,45 @@ function TypingDots() {
           style={{ animationDelay: `${i * 150}ms` }}
         />
       ))}
+      <span className="ml-1">{NOTICE.answering}</span>
+    </div>
+  )
+}
+
+function UserMessage({ message, onResend }: { message: Message; onResend: (sent: SentMessage) => void }) {
+  const { key, text, turn } = message
+  const progress = turn?.progress
+  return (
+    <div className="space-y-1">
+      <div className="flex justify-end">
+        <div
+          id={`message-${key}`}
+          data-role="user"
+          className="max-w-[80%] whitespace-pre-wrap rounded-2xl bg-foreground px-4 py-2 text-background"
+        >
+          {text}
+        </div>
+      </div>
+      {(progress === 'sending' || progress === 'answering') && <Answering />}
+      {progress === 'failed' && (
+        <p role="status" className="text-right text-sm text-muted-foreground">
+          {NOTICE.notAnswered}
+        </p>
+      )}
+      {turn && progress === 'unsent' && (
+        <div className="flex items-center justify-end gap-2 text-sm text-muted-foreground">
+          <p role="status">{NOTICE.unsent}</p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            aria-describedby={`message-${key}`}
+            onClick={() => onResend({ key: turn.key, text, questionId: turn.questionId })}
+          >
+            {NOTICE.resend}
+          </Button>
+        </div>
+      )}
     </div>
   )
 }
@@ -146,17 +186,14 @@ function QuestionChips({
 export default function ChatScreen() {
   const [messages, setMessages] = useState<Message[]>([])
   const [draft, setDraft] = useState('')
-  const [sending, setSending] = useState(false)
-  const [waiting, setWaiting] = useState(0)
   const [notice, setNotice] = useState<string | null>(null)
   const [historyLoaded, setHistoryLoaded] = useState(false)
-  const noticeLocked = useNoticeRequired() // 채팅 입력·칩 답변 두 자리의 잠금(D20 결정 27)
+  const noticeLocked = useNoticeRequired()
+  const sending = messages.some((m) => m.turn?.progress === 'sending' && m.turn.questionId === null)
   const nextKey = useRef(1)
-  const lastRowIdAtOpen = useRef<number | null>(null)
-  const savedUtterances = useRef<string[]>([])
+  const leaving = useRef(new AbortController())
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  // 동의로 잠금이 풀리면(true → false) 포커스를 입력 칸으로 옮긴다(R2-2). 포커스만 옮기며 자동 전송은 없다.
   const wasLocked = useRef(noticeLocked)
   useEffect(() => {
     if (wasLocked.current && !noticeLocked) inputRef.current?.focus()
@@ -173,22 +210,21 @@ export default function ChatScreen() {
     )
   }, [])
 
+  const setProgress = useCallback((turnKey: string, progress: Progress) => {
+    setMessages((prev) => prev.map((m) => (m.turn?.key === turnKey ? { ...m, turn: { ...m.turn, progress } } : m)))
+  }, [])
+
   useEffect(() => {
-    let alive = true
+    const controller = new AbortController()
+    leaving.current = controller
     Promise.allSettled([getChatHistory(), getPendingQuestions()]).then(([history, pending]) => {
-      if (!alive) return
-      if (history.status === 'fulfilled') {
-        lastRowIdAtOpen.current = Math.max(0, ...history.value.map((row) => row.id))
-      }
+      if (controller.signal.aborted) return
       const pendingList = pending.status === 'fulfilled' ? pending.value : []
       const byId = new Map(pendingList.map((q) => [q.question_id, q]))
       const attached = new Set<number>()
-      const fromHistory = (history.status === 'fulfilled' ? history.value : []).flatMap<Message>((item) => {
-        const message = toHistoryMessage(item, byId, attached, newKey())
-        return item.turn?.status === 'failed'
-          ? [message, { key: newKey(), role: 'bot', text: NOTICE.turnFailed }]
-          : [message]
-      })
+      const fromHistory = (history.status === 'fulfilled' ? history.value : []).map((item) =>
+        toHistoryMessage(item, byId, attached, newKey()),
+      )
       setMessages((prev) => {
         const have = new Set(prev.flatMap((m) => (m.question ? [m.question.id] : [])))
         const restored = pendingList
@@ -201,16 +237,14 @@ export default function ChatScreen() {
       if (history.status === 'rejected') setNotice(NOTICE.historyFailed)
       else if (pending.status === 'rejected') setNotice(NOTICE.restoreFailed)
     })
-    return () => {
-      alive = false
-    }
+    return () => controller.abort()
   }, [])
 
-  // 새 메시지·타이핑 점이 생기면 맨 아래로.
+  const last = messages.at(-1)
   useEffect(() => {
     const el = listRef.current
     if (el) el.scrollTop = el.scrollHeight
-  }, [messages, waiting])
+  }, [last?.key, last?.turn?.progress])
 
   const resizeInput = () => {
     const el = inputRef.current
@@ -219,118 +253,82 @@ export default function ChatScreen() {
     el.style.height = `${Math.min(el.scrollHeight, INPUT_MAX_HEIGHT)}px`
   }
 
-  function findSavedUtterance(history: ChatHistoryItemOut[], text: string): ChatHistoryItemOut | undefined {
-    const openedAt = lastRowIdAtOpen.current
-    if (openedAt === null) return undefined
-    const rows = history.filter(
-      (row) => row.id > openedAt && row.role === 'user' && row.question_id === null && row.content === text,
+  function showAnswer(turnKey: string, out: ChatOut) {
+    if (out.turn.status === 'failed') {
+      setProgress(turnKey, 'failed')
+      return
+    }
+    if (out.stored && out.stored.persons > 0) notifyPersonsChanged()
+    const answer: Message = {
+      key: newKey(),
+      role: 'bot',
+      text: out.reply ?? '',
+      question: out.pending_question?.status === 'pending' ? toQuestion(out.pending_question) : undefined,
+      link: hasStored(out.stored),
+    }
+    setMessages((prev) =>
+      prev.flatMap((m) =>
+        m.turn?.key === turnKey ? [{ ...m, turn: { ...m.turn, progress: 'answered' } }, answer] : [m],
+      ),
     )
-    const alreadyShown = savedUtterances.current.filter((saved) => saved === text).length
-    return rows.length > alreadyShown ? rows.at(-1) : undefined
   }
 
-  async function findSavedReply(
-    findUserRow: (history: ChatHistoryItemOut[]) => ChatHistoryItemOut | undefined,
-  ): Promise<Message | null> {
+  function takeBack({ key, text, questionId }: SentMessage, error: ApiError) {
+    setMessages((prev) => prev.filter((m) => m.turn?.key !== key))
+    if (questionId === null) {
+      setDraft((current) => (current === '' ? text : `${text}\n${current}`))
+      requestAnimationFrame(resizeInput)
+    } else if ([404, 409, 422].includes(error.status)) {
+      patchQuestion(questionId, { selected: null, closed: true, notice: NOTICE.questionClosed })
+      return
+    } else {
+      patchQuestion(questionId, { selected: null })
+    }
+    if (error.status === 429) setNotice(NOTICE.tooMany)
+    else if (!isNoticeRequiredError(error)) setNotice(NOTICE.failed)
+  }
+
+  async function deliver(sent: SentMessage) {
+    const { signal } = leaving.current
+    setProgress(sent.key, 'sending')
     try {
-      const [history, pending] = await Promise.all([getChatHistory(), getPendingQuestions()])
-      const userRow = findUserRow(history)
-      const reply = userRow && history[history.indexOf(userRow) + 1]
-      if (!reply) return null
-      return toHistoryMessage(reply, new Map(pending.map((q) => [q.question_id, q])), new Set(), newKey())
-    } catch {
-      return null
+      showAnswer(sent.key, await answerTo(sent, signal, () => setProgress(sent.key, 'answering')))
+    } catch (error) {
+      if (signal.aborted || (error instanceof ApiError && error.status === 401)) return
+      if (error instanceof NotDelivered) setProgress(sent.key, 'unsent')
+      else if (error instanceof ApiError) takeBack(sent, error)
+      else throw error
     }
   }
 
-  function showAnswer(out: ChatOut) {
-    if (out.stored && out.stored.persons > 0) notifyPersonsChanged()
+  function say(text: string, questionId: number | null) {
+    const sent: SentMessage = { key: crypto.randomUUID(), text, questionId }
+    setNotice(null)
     setMessages((prev) => [
       ...prev,
-      {
-        key: newKey(),
-        role: 'bot',
-        text: out.reply ?? NOTICE.turnFailed,
-        question: out.pending_question ? toQuestion(out.pending_question) : undefined,
-        link: hasStored(out.stored),
-      },
+      { key: newKey(), role: 'user', text, turn: { key: sent.key, questionId, progress: 'sending' } },
     ])
+    void deliver(sent)
   }
 
-  async function send() {
+  function send() {
     const text = draft.trim()
     if (noticeLocked || !text || sending) return
     setDraft('')
     requestAnimationFrame(resizeInput)
-    setNotice(null)
-    const userKey = newKey()
-    setMessages((prev) => [...prev, { key: userKey, role: 'user', text }])
-    setSending(true)
-    setWaiting((n) => n + 1)
-    try {
-      const out = await postChat(text, crypto.randomUUID())
-      savedUtterances.current.push(text)
-      showAnswer(out)
-    } catch (error) {
-      const serverFailed = isServerFailure(error)
-      const reply = mayHaveBeenSaved(error) ? await findSavedReply((history) => findSavedUtterance(history, text)) : null
-      if (reply) {
-        savedUtterances.current.push(text)
-        notifyPersonsChanged()
-        setMessages((prev) => [...prev, reply])
-        return
-      }
-      if (serverFailed || isNoticeRequiredError(error)) {
-        setMessages((prev) => prev.filter((m) => m.key !== userKey))
-        setDraft((current) => {
-          if (current === '') return text
-          return serverFailed ? `${text}\n${current}` : current
-        })
-        requestAnimationFrame(resizeInput)
-      }
-      if (!isNoticeRequiredError(error)) setNotice(NOTICE.failed)
-    } finally {
-      setSending(false)
-      setWaiting((n) => n - 1)
-    }
+    say(text, null)
   }
 
-  async function pick(questionId: number, option: string) {
+  function pick(questionId: number, option: string) {
     if (noticeLocked) return
-    setNotice(null)
     patchQuestion(questionId, { selected: option, notice: null })
-    setWaiting((n) => n + 1)
-    try {
-      showAnswer(await postAnswer(questionId, option, crypto.randomUUID()))
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
-        patchQuestion(questionId, { selected: null, closed: true, notice: NOTICE.questionClosed })
-      } else if (isNoticeRequiredError(error)) {
-        patchQuestion(questionId, { selected: null })
-      } else {
-        const reply = mayHaveBeenSaved(error)
-          ? await findSavedReply((history) =>
-              history.find((row) => row.role === 'user' && row.question_id === questionId),
-            )
-          : null
-        if (reply) {
-          notifyPersonsChanged()
-          setMessages((prev) => [...prev, reply])
-          return
-        }
-        patchQuestion(questionId, { selected: null })
-        setNotice(NOTICE.failed)
-      }
-    } finally {
-      setWaiting((n) => n - 1)
-    }
+    say(option, questionId)
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    // 한글 조합 중 Enter 는 전송이 아니다. Shift+Enter 는 줄바꿈.
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
-      void send()
+      send()
     }
   }
 
@@ -347,19 +345,12 @@ export default function ChatScreen() {
         className="-mx-1.5 min-h-0 flex-1 space-y-4 overflow-y-auto px-1.5 pb-4"
         data-testid="message-list"
       >
-        {messages.length === 0 && waiting === 0 && (
+        {messages.length === 0 && (
           <p className="pt-8 text-center text-muted-foreground">{NOTICE.empty}</p>
         )}
         {messages.map((m) =>
           m.role === 'user' ? (
-            <div key={m.key} className="flex justify-end">
-              <div
-                data-role="user"
-                className="max-w-[80%] whitespace-pre-wrap rounded-2xl bg-foreground px-4 py-2 text-background"
-              >
-                {m.text}
-              </div>
-            </div>
+            <UserMessage key={m.key} message={m} onResend={(sent) => void deliver(sent)} />
           ) : (
             <div key={m.key} data-role="bot" className="max-w-[90%]">
               <p className="whitespace-pre-wrap">{m.text}</p>
@@ -368,11 +359,10 @@ export default function ChatScreen() {
                   {NOTICE.personsLink}
                 </a>
               )}
-              {m.question && <QuestionChips question={m.question} noticeLocked={noticeLocked} onPick={(id, o) => void pick(id, o)} />}
+              {m.question && <QuestionChips question={m.question} noticeLocked={noticeLocked} onPick={pick} />}
             </div>
           ),
         )}
-        {waiting > 0 && <TypingDots />}
       </div>
 
       {noticeLocked && <NoticePanel />}
@@ -406,7 +396,7 @@ export default function ChatScreen() {
             size="icon"
             aria-label="보내기"
             disabled={noticeLocked || sending || draft.trim() === ''}
-            onClick={() => void send()}
+            onClick={send}
           >
             <SendIcon />
           </Button>
