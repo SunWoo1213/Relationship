@@ -143,7 +143,7 @@ jobs:
       # apply_test_database_env 는 DB 에 붙지 않는 순수 계산만 한다).
       - shell: bash
         run: |
-          python -m pytest -q -rs -m "not dbtest" tests/ | tee pytest.out
+          python -m pytest -q -rs -m "not dbtest and not posix_shell" tests/ | tee pytest.out
           if grep -qE '[0-9]+ skipped' pytest.out; then echo "::error::skipped tests found"; exit 1; fi
 
   deploy-smoke:

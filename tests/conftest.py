@@ -80,6 +80,7 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         "dbtest: 실 PostgreSQL(로컬, POSTGRES_PORT 기본 5433) 접속이 필요한 테스트",
     )
+    config.addinivalue_line("markers", "posix_shell: POSIX sh 로 스크립트를 실행하는 테스트")
 
 
 @pytest.hookimpl(tryfirst=True)

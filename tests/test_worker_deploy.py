@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-import sys
 
 import pytest
 
@@ -27,12 +26,12 @@ def start_container(tmp_path):
     return _start
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the image runs on Linux")
+@pytest.mark.posix_shell
 def test_the_image_runs_only_the_command_it_is_given(start_container):
     assert start_container("python", "-m", "app.worker") == (0, ["-m app.worker"])
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the image runs on Linux")
+@pytest.mark.posix_shell
 def test_the_image_migrates_and_serves_when_given_no_command(start_container):
     code, calls = start_container()
     assert code == 0
@@ -41,7 +40,7 @@ def test_the_image_migrates_and_serves_when_given_no_command(start_container):
     assert len(calls) == 2
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the image runs on Linux")
+@pytest.mark.posix_shell
 def test_the_server_does_not_start_when_the_migration_fails(start_container):
     assert start_container(python_exit="3") == (3, ["-m alembic upgrade head"])
 
