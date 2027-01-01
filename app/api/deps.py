@@ -98,20 +98,22 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
 from app.agent import Proposer, ResumeInput
-from app.auth.deps import current_user
+from app.auth.deps import current_user, get_auth_now, require_notice
 from app.briefing import BriefingComposer, Notifier, composer_from_env
 from app.db.models import PendingQuestion, User
-from app.db.session import RequestSession
+from app.db.session import RequestSession, get_sessions
 from app.db.session import get_session as get_session
-from app.embedding import EmbeddingProvider, OpenAIEmbeddingProvider
+from app.embedding import EmbedderCallable, EmbeddingProvider, OpenAIEmbeddingProvider
 from app.er import Judge
+from app.outside import Sessions
 from app.push.notifier import notifier_from_env
 from app.tools.context import ToolContext
 from app.tools.types import QuestionNotFound
+from app.turns import TurnPool
 
 # `get_session` 은 `app.db.session` 에서 온 같은 객체다(모듈 docstring) -- 기존 import 경로
 # (`from app.api.deps import get_session`)와 `app.dependency_overrides` 키를 그대로 지킨다.
@@ -127,23 +129,9 @@ def build_ctx(
     session: Session,
     question_id: int,
     user: User,
-    embedder: EmbeddingProvider | None = None,
+    embedder: EmbeddingProvider | EmbedderCallable | None,
+    received_at: datetime,
 ) -> ToolContext:
-    """답할 `pending_questions` 행을 조회해 그 `session_id` 로 `ToolContext`
-    를 만든다(결정 12). 행이 없거나 **로그인한 사용자 소유가 아니면**(S3.4 답변
-    소유, F-fbaaae) 같은 `QuestionNotFound` -- 존재 여부를 흘리지 않는다.
-
-    `user_id = user.id`(로그인한 계정), `now` 는 기본값
-    (`datetime.now(timezone.utc)`).
-
-    **U7 추가** -- `embedder` 파라미터(기본 `None`, 하위 호환). 답 저장만
-    하던 시절(P2)에는 별칭을 만들지 않아 `embedder=None` 고정이었지만,
-    이제 이 ctx 로 재개(U7)가 `create_person`/`update_person(new_alias=…)`
-    를 부를 수 있으므로(01-plan 70행 리스크 "embedder=None 구멍") 호출자
-    (`routes.submit_answer`)가 `get_embedder()` 의존성(운영은
-    `_embedder_from_env()`, 테스트는 `fake_embedder`, `build_chat_ctx` 와
-    같은 관례, R-15)으로 받은 값을 넘긴다. 아무것도 넘기지 않으면 예전과
-    똑같이 `None` 이다."""
     question = session.get(PendingQuestion, question_id)
     if question is None or question.user_id != user.id:
         raise QuestionNotFound("question_not_found")
@@ -152,7 +140,25 @@ def build_ctx(
         session_id=question.session_id,
         user_id=user.id,
         embedder=embedder,
+        received_at=received_at,
     )
+
+
+async def get_received_at() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+async def turn_user(
+    request: Request,
+    sessions: Sessions = Depends(get_sessions),
+    now: Callable[[], datetime] = Depends(get_auth_now),
+) -> User:
+    def log_in(seated: Sessions) -> User:
+        with seated() as session:
+            return require_notice(current_user(request, session, now))
+
+    turns: TurnPool = request.app.state.turns
+    return await turns.run(sessions, log_in)
 
 
 def load_resume_input(session: Session, question_id: int) -> ResumeInput:
@@ -200,24 +206,17 @@ def _embedder_from_env() -> EmbeddingProvider | None:
 
 
 def build_chat_ctx(
-    session: Session, user: User, embedder: EmbeddingProvider | None
+    session: Session,
+    user: User,
+    embedder: EmbeddingProvider | EmbedderCallable | None,
+    received_at: datetime | None = None,
 ) -> ToolContext:
-    """`POST /chat`(U6) 용 `ToolContext` 조립. `user_id = user.id`(로그인한
-    계정), `session_id = chat:<user.id>`(`chat_session_id`, 결정 S -- 서버가
-    계정에서 만들고 클라이언트 헤더는 읽지 않는다).
-
-    `embedder` 는 **호출자(`routes.chat`)가 `get_embedder()` 의존성으로
-    주입한 값을 그대로 받는다** -- 이 함수 자신은 `_embedder_from_env()`
-    를 부르지 않는다(U6 추가 수정, 모듈 docstring 참고). 운영 경로는
-    `get_embedder()` 가 돌려준 `_embedder_from_env()` 결과(R-15)가 그대로
-    오고, 테스트는 `app.dependency_overrides[get_embedder]` 로 주입한
-    `fake_embedder` 가 온다 -- `build_ctx()`(답 저장 전용, `embedder=None`
-    고정)와 다르다."""
     return ToolContext(
         session=session,
         session_id=chat_session_id(user.id),
         user_id=user.id,
         embedder=embedder,
+        received_at=received_at,
     )
 
 

@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 from sqlalchemy.orm import Session
 
-from app.er.types import JudgeUnavailable
+from app.ai_log import log_ai_call, milliseconds_since, reason
 from app.jobs import store
 from app.memory.extract import ExistingFact, ExtractEvent, build_extract_prompt, extractor_from_env
 from app.memory.promote import promote_person
@@ -18,15 +18,6 @@ from app.tools.context import ToolContext
 logger = logging.getLogger(__name__)
 
 
-def _milliseconds_since(started: float) -> int:
-    return round((time.monotonic() - started) * 1000)
-
-
-def _reason(error: Exception) -> dict[str, str | None]:
-    code = str(error) if isinstance(error, JudgeUnavailable) else None
-    return {"error_type": type(error).__name__, "code": code}
-
-
 class _OutsideExtractor:
     def __init__(self, answers: Answers) -> None:
         self._answers = answers
@@ -35,20 +26,10 @@ class _OutsideExtractor:
         self, person: str, existing_facts: Sequence[ExistingFact], events: Sequence[ExtractEvent]
     ) -> Extraction:
         def call() -> Extraction:
-            started = time.monotonic()
-            outcome: dict[str, object] = {}
-            try:
-                extraction = extractor_from_env().extract(person, existing_facts, events)
-                outcome = {"tokens_in": extraction.tokens_in, "tokens_out": extraction.tokens_out}
-                return extraction
-            except Exception as error:
-                outcome = {**_reason(error)}
-                raise
-            finally:
-                fields = {"step": "memory_extract", "ms": _milliseconds_since(started), **outcome}
-                logger.info("ai_call", extra={"fields": fields})
+            return extractor_from_env().extract(person, existing_facts, events)
 
-        return ask(self._answers, build_extract_prompt(person, existing_facts, events), call)
+        seen = build_extract_prompt(person, existing_facts, events)
+        return ask(self._answers, seen, lambda: log_ai_call("memory_extract", call))
 
 
 def _promote(job: store.ClaimedJob, sessions: Sessions) -> None:
@@ -70,11 +51,11 @@ def _attempt(job: store.ClaimedJob, sessions: Sessions) -> str:
     except store.JobLost:
         return "lost"
     except Exception as error:
-        reason = _reason(error)
-        logger.warning("step_failed", exc_info=error, extra={"fields": {"step": f"job_{job.kind}", **reason}})
+        why = reason(error)
+        logger.warning("step_failed", exc_info=error, extra={"fields": {"step": f"job_{job.kind}", **why}})
         try:
             with sessions() as session:
-                return store.give_back(session, job, ": ".join(part for part in reason.values() if part))
+                return store.give_back(session, job, ": ".join(part for part in why.values() if part))
         except store.JobLost:
             return "lost"
 
@@ -83,5 +64,5 @@ def run(job: store.ClaimedJob, sessions: Sessions) -> None:
     with job_scope(f"{job.id}.{job.attempt}"):
         started = time.monotonic()
         outcome = _attempt(job, sessions)
-        fields = {"kind": job.kind, "attempt": job.attempt, "outcome": outcome, "ms": _milliseconds_since(started)}
+        fields = {"kind": job.kind, "attempt": job.attempt, "outcome": outcome, "ms": milliseconds_since(started)}
         logger.info("job_finished", extra={"fields": fields})

@@ -236,33 +236,11 @@ def ask_user(
 
 @traced("answer_question")
 def answer_question(ctx: ToolContext, question_id: int, answer: str) -> PendingQuestionOut:
-    """툴 7종 밖의 보조 함수(LLM 에 노출하지 않는다, 01-plan 범위 21행) --
-    `POST /answers/{question_id}`(U8)가 호출할 자리다.
-
-    행 없음 → `QuestionNotFound`. 이미 답했음 →
-    `QuestionNotAnswerable("already_answered")`. 만료됨 →
-    `QuestionNotAnswerable("expired")`(이때 `answered_at` 은 `NULL` 로 남는다
-    -- S3.4). `answer` 가 저장된 `options` 밖이면 `InvalidValue`(행 무변경).
-    정상이면 `answer`·`answered_at = ctx.now()` 를 기록하고 `"answered"` 를
-    돌려준다.
-
-    **user_id 격리**(F-fbaaae, CR-006 으로 해소 -- 모듈 docstring 참고) -- 행의
-    `user_id` 가 `ctx.user_id` 와 다르면 행이 없는 것과 같은 `QuestionNotFound`
-    (그 행은 읽기만 하고 `answer`·`answered_at` 을 바꾸지 않는다).
-
-    **FIX-019** -- `with_for_update=True` 로 행을 잠근 채 읽는다. 잠금 없는
-    조회는 두 요청이 거의 동시에 오면 둘 다 `answered_at IS NULL` 을 읽고
-    둘 다 통과해(PostgreSQL 기본 격리 수준 READ COMMITTED) 재개가 두 번
-    돈다 -- 순차 요청에서만 성립하던 "재개 최대 1회"(결정 J)가 동시
-    요청에서는 깨진다(오병합 방지 장치인 `ask_user` 를 우회하는 경로,
-    원칙1). 먼저 도착한 요청이 커밋할 때까지 나중 요청은 블로킹됐다가
-    커밋 후의 최신(answered) 행을 읽어 `already_answered` 로 끝난다.
-    """
     question = ctx.session.get(PendingQuestion, question_id, with_for_update=True)
     if question is None or question.user_id != ctx.user_id:
         raise QuestionNotFound("question_not_found")
 
-    status = question_status(question, ctx.now())
+    status = question_status(question, ctx.said_at())
     if status == "answered":
         raise QuestionNotAnswerable("already_answered")
     if status == "expired":

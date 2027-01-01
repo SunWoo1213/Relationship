@@ -36,7 +36,9 @@ def ask(answers: Answers, seen: Hashable, call: Callable[[], T]) -> T:
 
 
 def replay(
-    sessions: Sessions, body: Callable[[Session, Answers], T], before_ask: Callable[[Session], None]
+    sessions: Sessions,
+    body: Callable[[Session, Answers], T],
+    before_ask: Callable[[Session], None] = lambda _session: None,
 ) -> T:
     answers = Answers()
     while True:

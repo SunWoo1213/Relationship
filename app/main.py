@@ -88,6 +88,7 @@ from app.briefing.scheduler import start_scheduler_task
 from app.db.session import SessionLocal
 from app.observability import RequestLogMiddleware, response_headers
 from app.settings import LIMITS, briefing_scheduler_enabled, mcp_enabled, push_dev_page_enabled
+from app.turns import add_turns
 from app.tools.types import (
     ConfirmationRequired,
     InvalidValue,
@@ -258,6 +259,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     app = FastAPI(title="관계 메모리 에이전트 API", lifespan=_lifespan)
     add_lanes(app)
+    add_turns(app)
     app.add_middleware(OriginCheckMiddleware)
     app.add_middleware(RequestLogMiddleware)
     app.include_router(router)

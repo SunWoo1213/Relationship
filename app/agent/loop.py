@@ -249,7 +249,6 @@ from app.er import (
     apply_resolution,
     resolve,
 )
-from app.jobs.store import lock_account
 from app.llm.call import LlmCall, llm_trace
 from app.memory import after_record
 from app.observability import log_step_failed
@@ -927,7 +926,6 @@ def _record_impl(
     now = ctx.said_at().astimezone(user_timezone())
     accepted_execute = [a for a in verdict.accepted if a.bucket == BUCKET_EXECUTE]
     ctx = _with_new_aliases_embedded(ctx, proposal, accepted_execute, outcome)
-    lock_account(ctx.session, ctx.user_id)
 
     executed: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []

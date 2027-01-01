@@ -35,44 +35,6 @@ OpenAI 전송 고지에 동의하지 않은 계정에 403 `{"detail":{"code":"no
 `get_now()`/`get_briefing_composer()` 의존성이 공급한다(운영 경로는
 실제 시계·`composer_from_env()`, 테스트는 고정 시계·`FakeBriefingComposer`).
 
-## U7 -- `POST /answers/{question_id}` 뒤 절반 (01-plan 94행, R6·R7 을 닫는다)
-
-P2(`answer_question` 호출까지, 답 저장)와 이 라우트를 나눴던 경계가
-사라졌다 -- 이제 `submit_answer()` 는 답을 저장한 **뒤에** 같은 요청
-안에서 `app.agent.resume_turn()` 을 돌려 저장된 `context` 로 해석 단계부터
-재개한다(S3.4 턴 N+1 전체). 예외 처리·부분 롤백 규약은 아래 U6 절과
-**같다**(`_record_loop_error` 를 그대로 재사용) -- 유일한 차이는 이
-라우트는 인식 LLM 을 다시 부르지 않으므로(결정 E) `get_proposer()` 를
-주입하지 않고, 대신 `get_judge()`(재개 중 남은 언급의 `resolve()` 가
-쓴다)·`get_embedder()`(재개가 만드는 새 별칭의 임베딩, R-15)만 `POST
-/chat` 과 같은 의존성으로 재사용한다는 것이다.
-
-## U6 -- `POST /chat` (01-plan 93행)
-
-`run_turn()`(인식→게이트→해석→기록→응답)을 요청 1건 안에서 한 번 돌린다.
-`get_session()`(요청 단위 commit/rollback)을 그대로 재사용하고 툴은
-여전히 flush 까지만 한다(P2 결정 2). `LoopError` 계층·공급자 오류
-(`app.er.JudgeUnavailable`, judge.py 오류 어휘 6종)·`ToolError` 계층만
-여기서 잡아 삼킨다(R-3) -- `sqlalchemy.exc.SQLAlchemyError` 는 잡지
-않고 그대로 올려 `get_session()` 의 rollback 을 타게 한다(결정 H,
-`PendingRollbackError` 회피). 삼킨 예외는 200 + 결정 G 의 한 줄 응답 +
-저장 0 + `loop_error` trace 1행으로 내린다 -- 예외 코드·공급자명·프롬프트는
-응답 본문에 담지 않는다(security §1, `_record_loop_error` 참고).
-
-**부분 롤백(사용자 승인, U6 추가 수정)** -- 발화 한 건에 언급이 둘 이상이면
-`run_turn()` 내부 해석 구간이 언급을 순서대로 처리한다(결정 C(i)). 앞선
-언급이 이미 `merge` 로 확정돼 별칭·trace 가 flush 된 뒤 **다음** 언급의
-해석에서 예외가 나면, 앞선 언급의 flush 분이 그대로 남아 결정 G "저장 0"
-과 어긋난다(F-b3f6a1). 이를 막기 위해 `run_turn()` 호출 전체를
-`session.begin_nested()` 세이브포인트로 감싼다 -- 삼키는 예외가 나면
-세이브포인트만 롤백하고(그 턴이 flush 한 모든 행 -- 업무 데이터는 물론
-`loop_extract`/`loop_gate`/`tool_call`/`tool_error`/`er_resolve` 등 중간
-trace까지 전부) 바깥 트랜잭션에는 손대지 않은 채 `_record_loop_error` 로
-`loop_error` 한 행만 새로 남긴다. 그 턴에 무슨 일이 있었는지는 사라진
-중간 trace 대신 이 `loop_error` 행의 `output.error`/`output.message` 로만
-남는다 -- 이 트레이드오프는 "저장 0"을 정확히 지키기 위해 의도한 것이다
-(원칙9의 예외: 실패한 턴은 근거 대신 실패 사실 자체를 남긴다).
-
 ## P7-push U2 -- `GET /push/vapid-public-key` · `POST /push/subscriptions`
 (Refs: P7-push S3.1 S3.6 R12)
 
@@ -110,12 +72,13 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
-from app.agent import LoopError, Proposer, resume_turn, run_turn
+from app.agent import Proposer, resume_turn, run_turn
 from app.agent.types import LOOP_TRACE_TOOL_NAME, STEP_LOOP_ERROR
 from app.api.deps import (
     build_briefing_ctx,
@@ -127,7 +90,9 @@ from app.api.deps import (
     get_notifier,
     get_now,
     get_proposer,
+    get_received_at,
     load_resume_input,
+    turn_user,
 )
 from app.api.schemas import (
     AnswerIn,
@@ -167,16 +132,18 @@ from app.chat.history import (
     recent as recent_chat_messages,
 )
 from app.db.models import AgentTrace, User
-from app.db.session import RequestSession
+from app.db.session import RequestSession, get_sessions
 from app.embedding import EmbeddingProvider
 from app.er import Judge, JudgeUnavailable
 from app.jobs import store as job_store
 from app.observability import log_step_failed
+from app.outside import Answers, Sessions, replay
+from app.outside_ai import TURN_FAILURES, OutsideAi
 from app.push import VAPID_PARTIAL, save_subscription
 from app.settings import vapid_config
 from app.tools.context import TRACE_MAX_STRING, ToolContext
 from app.tools.questions import answer_question, list_pending
-from app.tools.types import ToolError
+from app.turns import TurnPool
 
 logger = logging.getLogger(__name__)
 
@@ -215,60 +182,68 @@ def health(session: RequestSession) -> HealthOut | JSONResponse:
 
 
 @router.post("/answers/{question_id}", response_model=AnswerOut)
-def submit_answer(
+async def submit_answer(
     question_id: int,
     body: AnswerIn,
-    session: RequestSession,
-    user: User = Depends(require_notice),
+    request: Request,
+    received_at: datetime = Depends(get_received_at),
+    user: User = Depends(turn_user),
+    sessions: Sessions = Depends(get_sessions),
     judge: Judge | None = Depends(get_judge),
     embedder: EmbeddingProvider | None = Depends(get_embedder),
 ) -> AnswerOut:
-    ctx = build_ctx(session, question_id, user, embedder=embedder)
-    result = answer_question(ctx, question_id, body.answer)
-    resume_input = load_resume_input(session, question_id)
-    append_chat_message(session, user.id, "user", body.answer, question_id=question_id)
+    def turn(session: Session, answers: Answers) -> AnswerOut:
+        job_store.lock_account(session, user.id)
+        ai = OutsideAi(answers, None, judge, embedder)
+        ctx = build_ctx(session, question_id, user, ai.embed if embedder else None, received_at)
+        result = answer_question(ctx, question_id, body.answer)
+        resume_input = load_resume_input(session, question_id)
+        append_chat_message(session, user.id, "user", body.answer, question_id=question_id)
 
-    try:
-        with session.begin_nested():
-            turn = resume_turn(ctx, resume_input, question_id=question_id, judge=judge)
-    except (LoopError, JudgeUnavailable, ToolError) as exc:
-        error_trace = _record_loop_error(ctx, body.answer, exc)
-        append_chat_message(session, user.id, "assistant", _LOOP_ERROR_REPLY)
-        return AnswerOut(
+        try:
+            with session.begin_nested():
+                resumed = resume_turn(ctx, resume_input, question_id=question_id, judge=ai, answerer=ai)
+        except TURN_FAILURES as exc:
+            error_trace = _record_loop_error(ctx, body.answer, exc)
+            append_chat_message(session, user.id, "assistant", _LOOP_ERROR_REPLY)
+            return AnswerOut(
+                question_id=result.question_id,
+                status=result.status,
+                reply=_LOOP_ERROR_REPLY,
+                stored=StoredOut(persons=0, events=0, schedules=0),
+                pending_question=None,
+                stop_reason=None,
+                trace_ids=[error_trace.id],
+            )
+
+        answer_out = AnswerOut(
             question_id=result.question_id,
             status=result.status,
-            reply=_LOOP_ERROR_REPLY,
-            stored=StoredOut(persons=0, events=0, schedules=0),
-            pending_question=None,
-            stop_reason=None,
-            trace_ids=[error_trace.id],
+            reply=resumed.reply,
+            stored=StoredOut(**resumed.stored.to_dict()),
+            pending_question=(
+                ChatPendingQuestionOut(**resumed.pending_question.to_dict())
+                if resumed.pending_question is not None
+                else None
+            ),
+            stop_reason=resumed.stop_reason,
+            trace_ids=list(resumed.trace_ids),
         )
+        append_chat_message(
+            session,
+            user.id,
+            "assistant",
+            answer_out.reply,
+            question_id=(
+                answer_out.pending_question.question_id
+                if answer_out.pending_question is not None
+                else None
+            ),
+        )
+        return answer_out
 
-    answer_out = AnswerOut(
-        question_id=result.question_id,
-        status=result.status,
-        reply=turn.reply,
-        stored=StoredOut(**turn.stored.to_dict()),
-        pending_question=(
-            ChatPendingQuestionOut(**turn.pending_question.to_dict())
-            if turn.pending_question is not None
-            else None
-        ),
-        stop_reason=turn.stop_reason,
-        trace_ids=list(turn.trace_ids),
-    )
-    append_chat_message(
-        session,
-        user.id,
-        "assistant",
-        answer_out.reply,
-        question_id=(
-            answer_out.pending_question.question_id
-            if answer_out.pending_question is not None
-            else None
-        ),
-    )
-    return answer_out
+    turns: TurnPool = request.app.state.turns
+    return await turns.run(sessions, lambda seated: replay(seated, turn))
 
 
 def _record_loop_error(ctx: ToolContext, utterance: str, exc: Exception) -> AgentTrace:
@@ -288,41 +263,49 @@ def _record_loop_error(ctx: ToolContext, utterance: str, exc: Exception) -> Agen
 
 
 @router.post("/chat", response_model=ChatOut)
-def chat(
+async def chat(
     body: ChatIn,
-    session: RequestSession,
-    user: User = Depends(require_notice),
+    request: Request,
+    received_at: datetime = Depends(get_received_at),
+    user: User = Depends(turn_user),
+    sessions: Sessions = Depends(get_sessions),
     proposer: Proposer | None = Depends(get_proposer),
     judge: Judge | None = Depends(get_judge),
     embedder: EmbeddingProvider | None = Depends(get_embedder),
 ) -> ChatOut:
-    ctx = build_chat_ctx(session, user, embedder)
-    append_chat_message(session, user.id, "user", body.utterance)
-    try:
-        with session.begin_nested():
-            turn = run_turn(ctx, body.utterance, proposer=proposer, judge=judge)
-    except (LoopError, JudgeUnavailable, ToolError) as exc:
-        error_trace = _record_loop_error(ctx, body.utterance, exc)
-        append_chat_message(session, user.id, "assistant", _LOOP_ERROR_REPLY)
-        return ChatOut(
-            reply=_LOOP_ERROR_REPLY,
-            session_id=ctx.session_id,
-            stored=StoredOut(persons=0, events=0, schedules=0),
-            pending_question=None,
-            stop_reason=None,
-            trace_ids=[error_trace.id],
+    def turn(session: Session, answers: Answers) -> ChatOut:
+        job_store.lock_account(session, user.id)
+        ai = OutsideAi(answers, proposer, judge, embedder)
+        ctx = build_chat_ctx(session, user, ai.embed if embedder else None, received_at)
+        append_chat_message(session, user.id, "user", body.utterance)
+        try:
+            with session.begin_nested():
+                done = run_turn(ctx, body.utterance, proposer=ai, judge=ai, answerer=ai)
+        except TURN_FAILURES as exc:
+            error_trace = _record_loop_error(ctx, body.utterance, exc)
+            append_chat_message(session, user.id, "assistant", _LOOP_ERROR_REPLY)
+            return ChatOut(
+                reply=_LOOP_ERROR_REPLY,
+                session_id=ctx.session_id,
+                stored=StoredOut(persons=0, events=0, schedules=0),
+                pending_question=None,
+                stop_reason=None,
+                trace_ids=[error_trace.id],
+            )
+        chat_out = ChatOut.model_validate(done.to_dict())
+        append_chat_message(
+            session,
+            user.id,
+            "assistant",
+            chat_out.reply,
+            question_id=(
+                chat_out.pending_question.question_id if chat_out.pending_question is not None else None
+            ),
         )
-    chat_out = ChatOut.model_validate(turn.to_dict())
-    append_chat_message(
-        session,
-        user.id,
-        "assistant",
-        chat_out.reply,
-        question_id=(
-            chat_out.pending_question.question_id if chat_out.pending_question is not None else None
-        ),
-    )
-    return chat_out
+        return chat_out
+
+    turns: TurnPool = request.app.state.turns
+    return await turns.run(sessions, lambda seated: replay(seated, turn))
 
 
 @router.get("/chat/history", response_model=list[ChatHistoryItemOut])
