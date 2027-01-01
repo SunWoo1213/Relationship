@@ -3,16 +3,20 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import threading
+import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import TypeVar
 
 from fastapi import FastAPI
+from psycopg.errors import LockNotAvailable
+from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.admission import slot
-from app.outside import Sessions
+from app.outside import Answers, Sessions, replay
 from app.settings import LIMITS
 
 T = TypeVar("T")
@@ -32,8 +36,27 @@ class TurnPool:
 
         async with slot(self._slots):
             context = contextvars.copy_context()
-            loop = asyncio.get_running_loop()
-            return await loop.run_in_executor(self._threads, lambda: context.run(work, seated))
+            return await asyncio.wrap_future(self._threads.submit(context.run, work, seated))
+
+
+def replay_turn(seated: Sessions, body: Callable[[Session, Answers], T]) -> T:
+    def body_with_short_lock_waits(session: Session, answers: Answers) -> T:
+        session.execute(
+            text("SELECT set_config('lock_timeout', :wait, true)"), {"wait": str(LIMITS.turn_lock_wait_ms)}
+        )
+        return body(session, answers)
+
+    answers = Answers()
+    waited, pause = 0, LIMITS.turn_lock_wait_ms
+    while True:
+        try:
+            return replay(seated, body_with_short_lock_waits, answers=answers)
+        except OperationalError as error:
+            if not isinstance(error.orig, LockNotAvailable) or waited >= LIMITS.db_lock_timeout_ms:
+                raise
+        time.sleep(pause / 1000)
+        waited += LIMITS.turn_lock_wait_ms + pause
+        pause = min(2 * pause, LIMITS.turn_retry_pause_ms)
 
 
 def add_turns(app: FastAPI) -> None:

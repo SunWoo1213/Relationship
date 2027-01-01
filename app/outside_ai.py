@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -13,11 +14,14 @@ from app.embedding import EmbedderCallable, EmbeddingProvider, as_provider
 from app.er import Judge
 from app.er import judge as judge_step
 from app.er.types import Judgement, JudgeUnavailable, ScoredCandidate
+from app.observability import log_step_failed
 from app.outside import Answers, ask
 from app.tools.types import ToolError
 
 if TYPE_CHECKING:
     from app.api.schemas import PersonCardOut
+
+logger = logging.getLogger(__name__)
 
 TURN_FAILURES = (LoopError, JudgeUnavailable, ToolError)
 
@@ -41,6 +45,8 @@ class OutsideAi:
             try:
                 return log_ai_call(step, call)
             except TURN_FAILURES as error:
+                if step == "judge" and isinstance(error, JudgeUnavailable):
+                    log_step_failed(logger, step, error, str(error))
                 return Failed(error)
 
         answer = ask(self.answers, (step, seen), outcome)

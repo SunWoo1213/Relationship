@@ -76,7 +76,6 @@ U7).
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
@@ -100,14 +99,11 @@ from app.er.types import (
     Resolution,
     ScoredCandidate,
 )
-from app.observability import log_step_failed
 from app.settings import er_config
 from app.tools.context import ToolContext, traced
 from app.tools.persons import update_person
 from app.tools.questions import ask_user
 from app.tools.types import AFFIRMATIVE_KEY, InvalidValue
-
-logger = logging.getLogger(__name__)
 
 _MAX_IDENTITY_OPTIONS = 3
 
@@ -257,7 +253,6 @@ def _run_pipeline(
         except JudgeUnavailable as exc:
             llm_failed = True
             llm_error = str(exc)
-            log_step_failed(logger, "judge", exc, llm_error)
 
     decision = decide(judgement=judgement, passed=passed, llm_failed=llm_failed, config=config)
     decision = _downgrade_penalized_merge(decision, passed, config)

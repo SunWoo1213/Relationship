@@ -13,7 +13,7 @@
 
 (CR-009 · D20, P9d U4) `POST /chat`·`POST /answers/{id}`·`POST /briefings/run` 은 현재 판의
 OpenAI 전송 고지에 동의하지 않은 계정에 403 `{"detail":{"code":"notice_required"}}` 를 낸다
-(`require_notice` 의존성 -- 루프·LLM·DB 쓰기 전에 거절). `GET /health` 는 해당 없음.
+(`require_notice` -- 채팅과 칩 답은 `turn_user` 안에서 -- 루프·LLM·DB 쓰기 전에 거절). `GET /health` 는 해당 없음.
 
 ## P6-briefing U6 -- `POST /briefings/run` (Refs: P6-briefing S3.6 R12 원칙9)
 
@@ -137,13 +137,13 @@ from app.embedding import EmbeddingProvider
 from app.er import Judge, JudgeUnavailable
 from app.jobs import store as job_store
 from app.observability import log_step_failed
-from app.outside import Answers, Sessions, replay
+from app.outside import Answers, Sessions
 from app.outside_ai import TURN_FAILURES, OutsideAi
 from app.push import VAPID_PARTIAL, save_subscription
 from app.settings import vapid_config
 from app.tools.context import TRACE_MAX_STRING, ToolContext
 from app.tools.questions import answer_question, list_pending
-from app.turns import TurnPool
+from app.turns import TurnPool, replay_turn
 
 logger = logging.getLogger(__name__)
 
@@ -243,7 +243,7 @@ async def submit_answer(
         return answer_out
 
     turns: TurnPool = request.app.state.turns
-    return await turns.run(sessions, lambda seated: replay(seated, turn))
+    return await turns.run(sessions, lambda seated: replay_turn(seated, turn))
 
 
 def _record_loop_error(ctx: ToolContext, utterance: str, exc: Exception) -> AgentTrace:
@@ -305,7 +305,7 @@ async def chat(
         return chat_out
 
     turns: TurnPool = request.app.state.turns
-    return await turns.run(sessions, lambda seated: replay(seated, turn))
+    return await turns.run(sessions, lambda seated: replay_turn(seated, turn))
 
 
 @router.get("/chat/history", response_model=list[ChatHistoryItemOut])

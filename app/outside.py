@@ -39,8 +39,9 @@ def replay(
     sessions: Sessions,
     body: Callable[[Session, Answers], T],
     before_ask: Callable[[Session], None] = lambda _session: None,
+    answers: Answers | None = None,
 ) -> T:
-    answers = Answers()
+    answers = answers or Answers()
     while True:
         with sessions() as session:
             try:

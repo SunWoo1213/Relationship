@@ -259,12 +259,17 @@ class ServiceLimits(NamedTuple):
     request_slots: int = 15
     turn_connections: int = 4
     turn_threads: int = 64
+    turn_lock_wait_ms: int = 50
     admission_wait_seconds: float = 30.0
     retry_after_seconds: int = 5
 
     @property
     def db_max_overflow(self) -> int:
         return self.request_slots + self.turn_connections + self.db_reserved_connections - self.db_pool_size
+
+    @property
+    def turn_retry_pause_ms(self) -> int:
+        return self.turn_lock_wait_ms * self.turn_threads // self.turn_connections
 
 
 LIMITS = ServiceLimits()

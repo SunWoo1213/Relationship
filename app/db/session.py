@@ -99,13 +99,6 @@ RequestSession = Annotated[Session, Depends(get_session, scope="function")]
 
 @contextmanager
 def session_scope() -> Iterator[Session]:
-    """세션 하나를 만들어 정상 종료 시 commit, 예외 시 rollback, 항상 close.
-
-    호출자(스크립트·배치 작업)가 트랜잭션 경계를 잡을 때 쓴다. FastAPI 요청
-    경로는 같은 규약을 `app/api/deps.py` 의 `get_session()` 의존성으로
-    구현한다(이 함수를 재사용하지 않고 규약만 맞춘다 -- yield 의존성은
-    컨텍스트 매니저와 형태가 다르다).
-    """
     session = SessionLocal()
     try:
         yield session
