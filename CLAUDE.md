@@ -54,7 +54,7 @@ agent_traces(id, session_id, step, tool_name, input, output, tokens_in, tokens_o
 users(id, username, nickname, password_hash, created_at)  -- nickname: CR-007 · 리비전 0004 (필수, UNIQUE, 표시 이름 — 인물이 아님)
 mcp_tokens(id, user_id, token_hash, created_at, expires_at, last_used_at)  -- CR-008 · D19 · 리비전 0005: user_id UNIQUE(계정당 1개)·users FK CASCADE, 토큰은 해시만
 auth_sessions(id, user_id, token_hash, created_at, expires_at)
-chat_messages(id, user_id, role, content, question_id, created_at, turn_id)  -- turn_id: 리비전 0008 (옛 줄·칩 답은 NULL)
+chat_messages(id, user_id, role, content, question_id, created_at, turn_id)  -- turn_id: 리비전 0008 (옛 줄은 NULL)
 -- CR-009 · D20 (리비전 0006): 민감 표시·고지 동의
 events(+ sensitive_category, + consent_question_id)  person_facts(+ sensitive_category)  schedules(+ sensitive_category)  -- NULL = 일반
 users(+ privacy_notice_version, + privacy_notice_accepted_at)  -- NULL = 고지 미동의
@@ -67,7 +67,8 @@ worker_heartbeat(id, seen_at)  -- 한 줄짜리, 작업자가 살아 있는지
 events(+ promoted_at)  -- NULL = 아직 기억으로 올리지 않음
 ```
 
-- `POST /chat` 과 `POST /answers/{question_id}` 는 헤더 `Idempotency-Key: <UUID>` 가 필수다. 같은 키는 한 번만 저장된다. 질문 하나의 답 턴도 하나뿐이고, 다른 키로 또 답하면 409 `already_answered` 다. 상태는 `GET /chat/turns/{key}`, 실패한 말은 `POST /chat/turns/{key}/retry`(받은 지 24시간까지). 서버가 죽어 남은 턴은 같은 키의 재전송이나 작업자가 끝낸다.
+- `POST /chat` 과 `POST /answers/{question_id}` 는 헤더 `Idempotency-Key: <UUID>` 가 필수다. 같은 키는 한 번만 저장된다. 질문 하나의 답 턴도 하나뿐이고, 다른 키로 또 답하면 409 `already_answered` 다. 상태는 `GET /chat/turns/{key}`, 실패한 말은 `POST /chat/turns/{key}/retry`(받은 지 24시간까지). 서버가 죽어 남은 턴은 같은 키의 재전송이나 작업자가 끝낸다. 계정마다 안 끝난 턴은 6개(`LIMITS.turn_max_open`)까지고, 넘는 새 말·새 답은 저장하지 않고 429 `too_many_waiting` 이다.
+- 웹은 보냈는지 모르는 말(끊김·5xx)을 같은 키로 1·2·5초 뒤 다시 보내고, 안 끝난 말은 상태를 물어 이어 본다. 서버가 아직 안 받은 말은 `sessionStorage`(`web/src/unsent.ts`)에만 두고 로그아웃·401 때 지운다.
 - (CR-006) `auth_sessions.user_id`·`chat_messages.user_id` 는 `users.id` FK(ON DELETE CASCADE). `persons`·`push_subscriptions`·`pending_questions` 의 `user_id` 는 `users.id` 값을 담지만 FK 는 두지 않는다(S3.1 보충, P9b 결정 O). 대화 `session_id` 는 서버가 계정에서 만든다(`chat:<user_id>`).
 
 - **`person_embeddings` 테이블은 없다.** 임베딩은 **별칭 단위**로 `person_aliases.embedding`에 둔다. 후보 검색은 별칭 top-K → 인물별 max 유사도로 집계한다.

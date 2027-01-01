@@ -33,6 +33,10 @@ class RetryExpired(Exception):
     pass
 
 
+class TooManyWaiting(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class ClaimedTurn:
     id: int
@@ -47,13 +51,23 @@ class ClaimedTurn:
 def _insert(
     session: Session, user_id: str, key: UUID, received_at: datetime, question_id: int | None = None
 ) -> int | None:
-    return session.execute(
+    session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:u, 0))"), {"u": user_id})
+    turn_id = session.execute(
         text(
             "INSERT INTO turns (user_id, request_key, kind, question_id, received_at)"
             " VALUES (:u, :k, :kind, :q, :r) ON CONFLICT DO NOTHING RETURNING id"
         ),
         {"u": user_id, "k": key, "kind": "chat" if question_id is None else "answer", "q": question_id, "r": received_at},
     ).scalar_one_or_none()
+    if turn_id is not None and _count_open(session, user_id) > LIMITS.turn_max_open:
+        raise TooManyWaiting
+    return turn_id
+
+
+def _count_open(session: Session, user_id: str) -> int:
+    return session.execute(
+        text("SELECT count(*) FROM turns WHERE user_id = :u AND status IN ('queued', 'running')"), {"u": user_id}
+    ).scalar_one()
 
 
 def _already_sent(session: Session, user_id: str, key: UUID) -> tuple[int | None, str] | None:

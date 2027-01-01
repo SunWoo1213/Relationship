@@ -148,6 +148,8 @@ async def _accept_and_answer(
         is_new = await pool.run(sessions, accept_seated)
     except turns.KeyReused:
         raise HTTPException(422, {"code": "idempotency_key_reused"}) from None
+    except turns.TooManyWaiting:
+        raise HTTPException(429, {"code": "too_many_waiting"}) from None
     shown = await _answer(pool, sessions, providers, user_id, key, wait=is_new)
     return _tell_when_to_look_again(response, shown, 202)
 

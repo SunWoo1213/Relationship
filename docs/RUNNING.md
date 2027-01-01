@@ -141,6 +141,7 @@ curl http://localhost:8000/chat/turns/<보낸 키>
 | 202 | 같은 키의 말이 아직 도는 중이다. `Retry-After` 초 뒤 `GET /chat/turns/{key}` |
 | 400 | `idempotency_key_missing`(키가 없음) · `idempotency_key_invalid`(따옴표 없는 UUID 가 아님) |
 | 422 | `idempotency_key_reused`(같은 키에 다른 말), 요청 본문 형식 오류 |
+| 429 | `too_many_waiting`. 이 계정의 안 끝난 말·답이 이미 6개(`LIMITS.turn_max_open`)다. 저장하지 않았으니 나중에 다시 보낸다. 이미 받은 키를 다시 보내는 것과 `/retry` 는 막지 않는다 |
 
 기록이 아니라 **인물을 묻는 발화**(조회, CR-004 · D16)도 같은 엔드포인트로 보낸다 — 인식 단계가 `intent="query"` 로 분류하면 아무것도 저장하지 않고 인물 카드의 기록된 사실로만 답한다:
 
@@ -169,6 +170,7 @@ curl -X POST http://localhost:8000/answers/1 \
 | 404 | 그런 질문이 없거나 내 질문이 아님 |
 | 409 | 다른 키로 이미 답했거나(`already_answered`) 24시간이 지나 만료됨(`expired`) |
 | 422 | 저장된 `options` 밖의 답(`invalid_value`), 같은 키를 다른 답·다른 질문·`/chat` 에 이미 씀(`idempotency_key_reused`), 요청 본문 형식 오류 |
+| 429 | `too_many_waiting`. `POST /chat` 과 같은 6개 안에서 함께 센다. 질문은 열린 채로 남는다 |
 
 ### 엔티티 해석(ER) 실행법
 
