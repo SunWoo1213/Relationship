@@ -156,8 +156,8 @@ def test_an_answer_that_keeps_going_stale_stops_after_a_fixed_number_of_calls(pe
 
     work.run(claimed(), session_scope)
 
-    assert extractor.calls == 12
-    assert jobs_of(person, "status, ai_calls, last_error") == [("queued", 12, "TooManyAsks")]
+    assert extractor.calls == 20
+    assert jobs_of(person, "status, ai_calls, last_error") == [("queued", 20, "TooManyAsks")]
 
 
 def test_events_beyond_one_batch_queue_the_next_job(person, answer_with):
