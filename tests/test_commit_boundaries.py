@@ -61,6 +61,7 @@ from app.er.judge import FakeJudge
 from app.main import create_app
 from app.tools.context import ToolContext
 from tests.auth_helpers import committed_login
+from tests.chat_client import send
 
 pytestmark = pytest.mark.dbtest
 
@@ -126,7 +127,7 @@ def test_chat_real_commit_persists_event_and_trace(db_engine, fake_embedder) -> 
             committed_login(app, lambda: Session(bind=db_engine), user_id=user_id)
         )
 
-        resp = client.post("/chat", json={"utterance": utterance})
+        resp = send(client, utterance)
         assert resp.status_code == 200
         body = resp.json()
         assert body["session_id"] == session_id
@@ -252,7 +253,7 @@ def test_chat_db_error_during_record_commits_nothing_and_leaves_no_trace(
             )
         )
 
-        resp = client.post("/chat", json={"utterance": utterance})
+        resp = send(client, utterance)
 
         assert resp.status_code == 500
         assert resp.json() == {"detail": {"code": "internal_error"}}
@@ -327,7 +328,7 @@ def test_answers_resume_real_commit_persists_answer_and_resume_result(
         client = stack.enter_context(
             committed_login(app, lambda: Session(bind=db_engine), user_id=user_id)
         )
-        resp1 = client.post("/chat", json={"utterance": utterance})
+        resp1 = send(client, utterance)
         assert resp1.status_code == 200
         body1 = resp1.json()
         assert body1["pending_question"] is not None
@@ -532,7 +533,7 @@ def test_chat_commit_failure_returns_500_and_stores_nothing(
         monkeypatch.setattr(
             db_session_module, "SessionLocal", lambda: _CommitFails(bind=db_engine)
         )
-        resp = client.post("/chat", json={"utterance": utterance})
+        resp = send(client, utterance)
 
         assert resp.status_code == 500
         assert resp.json() == {"detail": {"code": "internal_error"}}

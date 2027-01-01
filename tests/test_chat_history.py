@@ -27,6 +27,7 @@ from app.er.judge import FakeJudge
 from app.er.types import JudgeUnavailable
 from app.main import create_app
 from tests.auth_helpers import logged_in_client
+from tests.chat_client import send
 
 pytestmark = pytest.mark.dbtest
 
@@ -108,7 +109,7 @@ def env(db_session, fake_embedder):
 
 def _run_flow(env):
     """채팅 → (질문) → 답변 → 채팅. 응답 본문 셋을 돌려준다(질문이 둘 오간다)."""
-    r1 = env.a.post("/chat", json={"utterance": UTT1})
+    r1 = send(env.a, UTT1)
     assert r1.status_code == 200
     q1 = r1.json()["pending_question"]
     assert q1 is not None and q1["kind"] == "identity"  # 헛돎 방지 -- 원하는 경로를 탔다
@@ -116,7 +117,7 @@ def _run_flow(env):
     assert r2.status_code == 200
     q2 = r2.json()["pending_question"]
     assert q2 is not None and q2["kind"] == "new_person"
-    r3 = env.a.post("/chat", json={"utterance": UTT2})
+    r3 = send(env.a, UTT2)
     assert r3.status_code == 200
     return r1.json(), r2.json(), r3.json()
 
@@ -250,7 +251,7 @@ def test_other_accounts_history_is_never_mixed(env):
 
 
 def test_chat_saves_only_to_the_logged_in_account(env):
-    r = env.b.post("/chat", json={"utterance": UTT2})
+    r = send(env.b, UTT2)
     assert r.status_code == 200
 
     assert env.count(B_ID) == 2
@@ -259,7 +260,7 @@ def test_chat_saves_only_to_the_logged_in_account(env):
 
 
 def test_answering_other_users_question_is_404_and_saves_nothing_for_either(env):
-    r1 = env.a.post("/chat", json={"utterance": UTT1})
+    r1 = send(env.a, UTT1)
     qid = r1.json()["pending_question"]["question_id"]
     a_before, b_before = env.count(A_ID), env.count(B_ID)
 
@@ -309,12 +310,12 @@ class _FailingProposer:
 
 
 def test_failed_chat_request_leaves_no_history_rows(env):
-    r1 = env.a.post("/chat", json={"utterance": UTT1})
+    r1 = send(env.a, UTT1)
     assert r1.status_code == 200
     assert env.count(A_ID) == 2  # 앞선 성공 턴의 기록은 남는다
     env.app.dependency_overrides[get_proposer] = lambda: _DbErrorProposer()
 
-    resp = env.a.post("/chat", json={"utterance": UTT2})
+    resp = send(env.a, UTT2)
 
     assert resp.status_code == 500
     assert env.count(A_ID) == 2
@@ -323,7 +324,7 @@ def test_failed_chat_request_leaves_no_history_rows(env):
 
 
 def test_failed_answer_request_leaves_no_history_rows(env, monkeypatch):
-    r1 = env.a.post("/chat", json={"utterance": UTT1})
+    r1 = send(env.a, UTT1)
     qid = r1.json()["pending_question"]["question_id"]
     assert env.count(A_ID) == 2
 
@@ -342,7 +343,7 @@ def test_failed_answer_request_leaves_no_history_rows(env, monkeypatch):
 def test_chat_loop_error_swallowed_as_200_still_saves_both_rows(env):
     env.app.dependency_overrides[get_proposer] = lambda: _FailingProposer()
 
-    resp = env.a.post("/chat", json={"utterance": UTT2})
+    resp = send(env.a, UTT2)
 
     assert resp.status_code == 200
     body = resp.json()
@@ -354,7 +355,7 @@ def test_chat_loop_error_swallowed_as_200_still_saves_both_rows(env):
 
 
 def test_answer_loop_error_swallowed_as_200_still_saves_both_rows(env, monkeypatch):
-    r1 = env.a.post("/chat", json={"utterance": UTT1})
+    r1 = send(env.a, UTT1)
     qid = r1.json()["pending_question"]["question_id"]
 
     def unavailable(*args, **kwargs):
@@ -376,7 +377,7 @@ def test_answer_loop_error_swallowed_as_200_still_saves_both_rows(env, monkeypat
 
 def test_second_answer_409_leaves_history_rows_unchanged(env):
     """U4 R-1 -- 이미 답한 질문에 다시 답하면 409 이고 기록은 4행 그대로(두 번째 답이 안 쌓인다)."""
-    r1 = env.a.post("/chat", json={"utterance": UTT1})
+    r1 = send(env.a, UTT1)
     qid = r1.json()["pending_question"]["question_id"]
     r2 = env.a.post(f"/answers/{qid}", json={"answer": IDENTITY_REJECT})
     assert r2.status_code == 200
@@ -419,13 +420,13 @@ def test_utterance_of_exactly_2000_chars_is_accepted_and_2001_is_rejected_with_n
     proposer = _CountingProposer({ok_text: [], too_long: []})
     env.app.dependency_overrides[get_proposer] = lambda: proposer
 
-    ok = env.a.post("/chat", json={"utterance": ok_text})
+    ok = send(env.a, ok_text)
     assert ok.status_code == 200
     assert proposer.calls == 1
     rows_before = env.count(A_ID)
     traces_before = _trace_count(env.db)
 
-    resp = env.a.post("/chat", json={"utterance": too_long})
+    resp = send(env.a, too_long)
 
     assert resp.status_code == 422
     detail = resp.json()["detail"]
@@ -438,7 +439,7 @@ def test_utterance_of_exactly_2000_chars_is_accepted_and_2001_is_rejected_with_n
 
 
 def test_existing_chat_validation_unchanged_empty_utterance_still_422(env):
-    resp = env.a.post("/chat", json={"utterance": ""})
+    resp = send(env.a, "")
 
     assert resp.status_code == 422
     detail = resp.json()["detail"]

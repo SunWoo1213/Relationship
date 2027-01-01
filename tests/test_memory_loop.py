@@ -21,6 +21,7 @@ from app.memory.promote import promote_person
 from app.tools.context import ToolContext
 from app.tools.questions import answer_question
 from tests.auth_helpers import logged_in_client
+from tests.chat_client import send
 
 dbtest = pytest.mark.dbtest
 
@@ -286,9 +287,7 @@ def test_api_chat_three_turns_creates_pattern_fact_with_three_links(
         app.dependency_overrides[get_proposer] = lambda utterance=utterance: FakeProposer(
             table={utterance: [_add_event_call("팀장")]}
         )
-        resp = client.post(
-            "/chat", json={"utterance": utterance}, headers={"X-Session-Id": "u6-api-pattern"}
-        )
+        resp = send(client, utterance, headers={"X-Session-Id": "u6-api-pattern"})
         assert resp.status_code == 200
         assert resp.json()["stored"]["events"] == 1
 

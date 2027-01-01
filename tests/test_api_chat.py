@@ -43,6 +43,7 @@ from app.main import create_app
 from app.tools.context import ToolContext
 from app.tools.questions import ask_user
 from tests.auth_helpers import logged_in_client
+from tests.chat_client import send
 
 dbtest = pytest.mark.dbtest
 pytestmark = dbtest
@@ -138,9 +139,7 @@ def test_chat_stores_event_and_replies_in_one_request(app_and_client, db_session
     app.dependency_overrides[get_proposer] = lambda: FakeProposer(table={utterance: calls})
     app.dependency_overrides[get_judge] = lambda: FakeJudge(table={person.id: 0.95})
 
-    resp = client.post(
-        "/chat", json={"utterance": utterance}, headers={"X-Session-Id": "chat-one-flow"}
-    )
+    resp = send(client, utterance, headers={"X-Session-Id": "chat-one-flow"})
 
     assert resp.status_code == 200
     body = resp.json()
@@ -176,9 +175,7 @@ def test_chat_new_person_returns_pending_question_id(app_and_client, db_session)
     app.dependency_overrides[get_proposer] = lambda: FakeProposer(table={utterance: calls})
     app.dependency_overrides[get_judge] = lambda: FakeJudge(table={})
 
-    resp = client.post(
-        "/chat", json={"utterance": utterance}, headers={"X-Session-Id": "chat-new-person"}
-    )
+    resp = send(client, utterance, headers={"X-Session-Id": "chat-new-person"})
 
     assert resp.status_code == 200
     body = resp.json()
@@ -203,7 +200,7 @@ def test_chat_session_id_is_account_session_when_header_missing(app_and_client):
     app, client = app_and_client
     app.dependency_overrides[get_proposer] = lambda: FakeProposer(table={})
 
-    resp = client.post("/chat", json={"utterance": "안녕"})
+    resp = send(client, "안녕")
 
     assert resp.status_code == 200
     assert resp.json()["session_id"] == "chat:local"
@@ -214,9 +211,7 @@ def test_chat_ignores_given_session_id_header(app_and_client):
     app, client = app_and_client
     app.dependency_overrides[get_proposer] = lambda: FakeProposer(table={})
 
-    resp = client.post(
-        "/chat", json={"utterance": "안녕"}, headers={"X-Session-Id": "custom-session-1"}
-    )
+    resp = send(client, "안녕", headers={"X-Session-Id": "custom-session-1"})
 
     assert resp.status_code == 200
     assert resp.json()["session_id"] == "chat:local"
@@ -229,9 +224,7 @@ def test_chat_invalid_session_id_header_is_ignored_and_returns_200(app_and_clien
 
     # ASCII 불량값(공백·`!`) -- 한글 헤더 값은 httpx 인코딩에서
     # UnicodeEncodeError 가 나 이 테스트의 목적과 다른 이유로 실패한다(U6 추가 수정).
-    resp = client.post(
-        "/chat", json={"utterance": "안녕"}, headers={"X-Session-Id": "bad id!"}
-    )
+    resp = send(client, "안녕", headers={"X-Session-Id": "bad id!"})
 
     assert resp.status_code == 200
     assert resp.json()["session_id"] == "chat:local"
@@ -249,7 +242,7 @@ def test_chat_provider_error_returns_200_with_no_storage_and_loop_error_trace(
     session_id = "chat:local"  # U3b -- 서버가 계정에서 만든 대화 세션(trace 조회 조건)
     app.dependency_overrides[get_proposer] = lambda: _FailingProposer("timeout")
 
-    resp = client.post("/chat", json={"utterance": "아무 발화"})
+    resp = send(client, "아무 발화")
 
     assert resp.status_code == 200
     body = resp.json()
@@ -288,9 +281,7 @@ def test_chat_db_error_does_not_return_200(db_session, fake_embedder):
     app.dependency_overrides[get_embedder] = lambda: fake_embedder
     client = logged_in_client(app, db_session, raise_server_exceptions=False)
 
-    resp = client.post(
-        "/chat", json={"utterance": "아무 발화"}, headers={"X-Session-Id": "chat-db-error"}
-    )
+    resp = send(client, "아무 발화", headers={"X-Session-Id": "chat-db-error"})
 
     assert resp.status_code != 200
     assert "simulated-db-failure-detail" not in resp.text
@@ -318,9 +309,7 @@ def test_chat_pending_survives_when_new_utterance_arrives(app_and_client, db_ses
 
     app.dependency_overrides[get_proposer] = lambda: FakeProposer(table={})
 
-    resp = client.post(
-        "/chat", json={"utterance": "그냥 안부 인사"}, headers={"X-Session-Id": session_id}
-    )
+    resp = send(client, "그냥 안부 인사", headers={"X-Session-Id": session_id})
 
     assert resp.status_code == 200
 
@@ -406,7 +395,7 @@ def test_chat_partial_rollback_when_second_mention_resolve_fails(
 
     monkeypatch.setattr(loop_module, "resolve", _flaky_resolve)
 
-    resp = client.post("/chat", json={"utterance": utterance})
+    resp = send(client, utterance)
 
     assert resp.status_code == 200
     body = resp.json()

@@ -16,6 +16,7 @@ from app.api.schemas import ChatOut
 from app.briefing.scheduler import run_scheduler_loop
 from app.main import create_app
 from tests.auth_helpers import DEFAULT_USER_ID, logged_in_client
+from tests.chat_client import send
 from tests.live_server import serve
 
 LOG_CONFIG = Path(__file__).resolve().parents[1] / "app" / "log_config.json"
@@ -177,7 +178,7 @@ def test_a_failing_chat_leaves_no_chat_text_or_token_in_the_log(db_session, log_
     cookies = logged_in_client(app, db_session).cookies
 
     with serve(app, cookies) as http:
-        resp = http.post("/chat", json={"utterance": SECRET})
+        resp = send(http, SECRET)
 
     assert resp.status_code == 500
     lines = _lines(log_text)

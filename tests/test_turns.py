@@ -21,6 +21,7 @@ from app.jobs import store
 from app.main import create_app
 from app.settings import LIMITS
 from tests.auth_helpers import committed_login
+from tests.chat_client import send
 from tests.job_helpers import rows
 from tests.live_server import serve
 from tests.test_promotion_after_chat import add_person, meal, propose, update
@@ -92,7 +93,7 @@ def test_a_chat_holds_no_transaction_while_any_ai_call_runs(app, client, ai, peo
     ai.during = lambda step: seen.append((step, open_transactions()))
     propose(app, {"같이 먹었어": [meal("민수"), meal("지훈"), update("민수", new_alias="곰돌이")]})
 
-    resp = client.post("/chat", json={"utterance": "같이 먹었어"})
+    resp = send(client, "같이 먹었어")
 
     assert (resp.status_code, resp.json()["stored"]["events"]) == (200, 2)
     assert seen == [("embed", 0), ("judge", 0), ("embed", 0), ("judge", 0), ("embed", 0)]
@@ -100,7 +101,7 @@ def test_a_chat_holds_no_transaction_while_any_ai_call_runs(app, client, ai, peo
 
 def test_a_chip_answer_holds_no_transaction_while_any_ai_call_runs(app, client, ai, people):
     propose(app, {"셋이 먹었어": [meal("하준"), meal("지훈")]})
-    asked = client.post("/chat", json={"utterance": "셋이 먹었어"}).json()["pending_question"]
+    asked = send(client, "셋이 먹었어").json()["pending_question"]
     seen = []
     ai.during = lambda step: seen.append((step, open_transactions()))
 
@@ -124,7 +125,7 @@ def test_other_requests_are_answered_while_more_chats_than_request_slots_wait_fo
 
     with serve(app, client.cookies) as http, ThreadPoolExecutor(chats) as pool:
         try:
-            sent = [pool.submit(http.post, "/chat", json={"utterance": f"{n}번째 점심"}) for n in range(chats)]
+            sent = [pool.submit(send, http, f"{n}번째 점심") for n in range(chats)]
             held = all(inside.acquire(timeout=10) for _ in range(chats))
             meanwhile = [http.get(path, timeout=3).status_code for path in ("/health", "/persons")]
         finally:
@@ -144,7 +145,7 @@ def test_a_failed_embedding_half_way_saves_nothing(app, client, ai, people):
     ai.during = fail_for_the_second_person
     propose(app, {"같이 먹었어": [meal("민수"), meal("지훈")]})
 
-    resp = client.post("/chat", json={"utterance": "같이 먹었어"})
+    resp = send(client, "같이 먹었어")
 
     assert resp.status_code == 500
     assert rows("SELECT count(*) FROM chat_messages WHERE user_id = :u", u=client.user_id) == [(0,)]
@@ -156,7 +157,7 @@ def test_a_turn_that_ran_several_times_leaves_one_record_of_each_step_and_logs_e
 ):
     propose(app, {"같이 먹었어": [meal("민수"), meal("지훈")]})
 
-    resp = client.post("/chat", json={"utterance": "같이 먹었어"})
+    resp = send(client, "같이 먹었어")
 
     steps = rows("SELECT step FROM agent_traces WHERE session_id = :s", s=f"chat:{client.user_id}")
     assert Counter(step for (step,) in steps) >= Counter({"loop_extract": 1, "er_resolve": 2})
@@ -177,7 +178,7 @@ def test_a_judge_that_times_out_is_logged_as_one_call_with_its_reason(app, clien
     ai.during = time_out
     propose(app, {"먹었어": [meal("민수")]})
 
-    resp = client.post("/chat", json={"utterance": "먹었어"})
+    resp = send(client, "먹었어")
 
     assert resp.json()["pending_question"]["kind"] == "identity"
     lines = [json.loads(line) for line in log_text().splitlines()]
@@ -199,7 +200,7 @@ def test_an_alias_written_meanwhile_does_not_make_a_chat_ask_the_judge_again(app
     ai.during = someone_adds_an_alias
     propose(app, {"먹었어": [meal("민수")]})
 
-    resp = client.post("/chat", json={"utterance": "먹었어"})
+    resp = send(client, "먹었어")
 
     assert (resp.status_code, resp.json()["stored"]["events"]) == (200, 1)
     assert ai.steps == ["embed", "judge"]
@@ -213,7 +214,7 @@ def test_a_person_changed_meanwhile_makes_a_chat_ask_the_judge_again(app, client
     ai.during = someone_renames_the_person_once
     propose(app, {"먹었어": [meal("민수")]})
 
-    resp = client.post("/chat", json={"utterance": "먹었어"})
+    resp = send(client, "먹었어")
 
     assert (resp.status_code, resp.json()["stored"]["events"]) == (200, 1)
     assert ai.steps == ["embed", "judge", "judge"]
@@ -226,7 +227,7 @@ def test_a_chat_whose_answers_never_stop_going_stale_is_told_to_retry_and_saves_
     ai.during = someone_keeps_renaming_the_person
     propose(app, {"먹었어": [meal("민수")]})
 
-    resp = client.post("/chat", json={"utterance": "먹었어"})
+    resp = send(client, "먹었어")
 
     assert (resp.status_code, resp.json()) == (503, {"detail": {"code": "busy"}})
     assert rows("SELECT count(*) FROM chat_messages WHERE user_id = :u", u=client.user_id) == [(0,)]
@@ -245,9 +246,9 @@ def test_chats_waiting_for_one_account_do_not_hold_up_other_accounts(app, client
 
     with committed_login(app, SessionLocal) as stranger, ThreadPoolExecutor(waiting + 1) as pool:
         with account_held_by_someone_else(client.user_id):
-            sent = [pool.submit(client.post, "/chat", json={"utterance": "먹었어"}) for _ in range(waiting)]
+            sent = [pool.submit(send, client, "먹었어") for _ in range(waiting)]
             time.sleep(1)
-            strangers = pool.submit(stranger.post, "/chat", json={"utterance": "안녕"}).result(5)
+            strangers = pool.submit(send, stranger, "안녕").result(5)
             still_waiting = [chat.done() for chat in sent]
         statuses = Counter(chat.result().status_code for chat in sent)
 
@@ -275,7 +276,7 @@ def test_a_chat_that_waited_for_a_lock_keeps_the_answers_it_already_has(app, cli
                 threading.Timer(0.5, let_go.set).start()
 
         ai.during = hold_while_the_judge_thinks
-        resp = client.post("/chat", json={"utterance": "먹었어"})
+        resp = send(client, "먹었어")
 
     assert (resp.status_code, resp.json()["stored"]["events"]) == (200, 1)
     assert ai.steps == ["embed", "judge"]
@@ -289,7 +290,7 @@ def test_a_chat_that_waits_too_long_for_a_lock_is_told_to_retry_and_saves_nothin
 
     with account_held_by_someone_else(client.user_id):
         started = time.monotonic()
-        resp = client.post("/chat", json={"utterance": "먹었어"})
+        resp = send(client, "먹었어")
         waited = time.monotonic() - started
 
     assert (resp.status_code, resp.json()) == (503, {"detail": {"code": "busy"}})
@@ -300,7 +301,7 @@ def test_a_chat_that_waits_too_long_for_a_lock_is_told_to_retry_and_saves_nothin
 
 def test_a_chip_pressed_twice_while_the_ai_thinks_is_saved_once(app, client, ai, people):
     propose(app, {"둘이 먹었어": [meal("하준"), meal("지훈")]})
-    asked = client.post("/chat", json={"utterance": "둘이 먹었어"}).json()["pending_question"]
+    asked = send(client, "둘이 먹었어").json()["pending_question"]
     both_are_asking = threading.Barrier(2)
     ai.during = lambda step: both_are_asking.wait(10) if step == "judge" else None
 
@@ -335,7 +336,7 @@ def test_a_judge_failure_is_logged_once_even_when_the_chat_runs_again_for_a_lock
     ai.during = time_out
     propose(app, {"먹었어": [meal("민수")]})
 
-    resp = client.post("/chat", json={"utterance": "먹었어"})
+    resp = send(client, "먹었어")
 
     lines = [json.loads(line) for line in log_text().splitlines()]
     assert (resp.status_code, len(runs)) == (200, 2)

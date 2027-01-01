@@ -12,6 +12,7 @@ from app.db.models import Event, PendingQuestion, Person, PersonAlias
 from app.er.types import Judgement
 from app.main import create_app
 from tests.auth_helpers import logged_in_client
+from tests.chat_client import send
 
 pytestmark = pytest.mark.dbtest
 
@@ -86,7 +87,7 @@ def save(db_session):
 
 
 def _say(client, utterance: str) -> dict:
-    resp = client.post("/chat", json={"utterance": utterance})
+    resp = send(client, utterance)
     assert resp.status_code == 200
     question = resp.json()["pending_question"]
     assert question is not None, resp.json()["reply"]

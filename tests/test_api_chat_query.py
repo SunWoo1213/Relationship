@@ -34,6 +34,7 @@ from app.er.judge import FakeJudge
 from app.main import create_app
 from app.tools.types import PersonNotFound
 from tests.auth_helpers import logged_in_client
+from tests.chat_client import send
 
 pytestmark = pytest.mark.dbtest
 
@@ -171,7 +172,7 @@ CHAT_SESSION = "chat:local"
 
 def _post_chat(client, utterance: str, session_id: str | None = None):
     """`session_id` 인자는 호환용으로만 남았다 -- `X-Session-Id` 헤더는 서버가 무시한다(U3b)."""
-    return client.post("/chat", json={"utterance": utterance})
+    return send(client, utterance)
 
 
 # ---------------------------------------------------------------------------

@@ -46,6 +46,7 @@ from app.main import create_app
 from app.tools.context import ToolContext
 from app.tools.questions import ask_user
 from tests.auth_helpers import logged_in_client
+from tests.chat_client import send
 
 dbtest = pytest.mark.dbtest
 pytestmark = dbtest
@@ -110,7 +111,7 @@ def _start_new_person_question(
     app.dependency_overrides[get_proposer] = lambda: FakeProposer(table={utterance: calls})
     app.dependency_overrides[get_judge] = lambda: FakeJudge(table={})
 
-    resp = client.post("/chat", json={"utterance": utterance}, headers={"X-Session-Id": session_id})
+    resp = send(client, utterance, headers={"X-Session-Id": session_id})
     assert resp.status_code == 200
     body = resp.json()
     assert body["pending_question"] is not None
@@ -345,7 +346,7 @@ def test_answers_resume_second_mention_asks_new_question_first_stays_answered(
     app.dependency_overrides[get_proposer] = lambda: FakeProposer(table={utterance: calls})
     app.dependency_overrides[get_judge] = lambda: FakeJudge(table={})
 
-    resp1 = client.post("/chat", json={"utterance": utterance}, headers={"X-Session-Id": session_id})
+    resp1 = send(client, utterance, headers={"X-Session-Id": session_id})
     assert resp1.status_code == 200
     body1 = resp1.json()
     # 원하는 경로를 실제로 탔는지 먼저 확인한다(헛돎 방지) -- identity 되묻기.
@@ -390,7 +391,7 @@ def test_answers_resume_identity_answer_leads_to_schedule_question(
     app.dependency_overrides[get_proposer] = lambda: FakeProposer(table={utterance: calls})
     app.dependency_overrides[get_judge] = lambda: FakeJudge(table={})
 
-    resp1 = client.post("/chat", json={"utterance": utterance}, headers={"X-Session-Id": session_id})
+    resp1 = send(client, utterance, headers={"X-Session-Id": session_id})
     assert resp1.status_code == 200
     body1 = resp1.json()
     assert body1["pending_question"]["kind"] == "identity"
@@ -525,7 +526,7 @@ def _start_identity_question(
     ] + list(extra_calls or [])
     app.dependency_overrides[get_proposer] = lambda: FakeProposer(table={utterance: calls})
     app.dependency_overrides[get_judge] = lambda: FakeJudge(table={})
-    resp = client.post("/chat", json={"utterance": utterance}, headers={"X-Session-Id": session_id})
+    resp = send(client, utterance, headers={"X-Session-Id": session_id})
     assert resp.status_code == 200
     pq = resp.json()["pending_question"]
     assert pq["kind"] == "identity"

@@ -16,6 +16,7 @@ from app.er.judge import FakeJudge
 from app.jobs import work
 from app.main import create_app
 from tests.auth_helpers import logged_in_client, make_ctx
+from tests.chat_client import send
 from tests.fake_openai_server import Failure, fake_openai_env
 from tests.job_helpers import promotion_job
 from tests.test_llm_fallback_paths import NOW, OPENAI_DEFAULT_MODEL, _seed_person
@@ -56,7 +57,7 @@ def _ai_failure(step: str) -> dict:
 def test_chat_during_an_ai_outage_logs_a_warning(broken_openai, app_and_client, caplog):
     _app, client = app_and_client
 
-    resp = client.post("/chat", json={"utterance": SECRET})
+    resp = send(client, SECRET)
 
     assert resp.status_code == 200
     assert _warnings(caplog) == [_ai_failure("turn")]
@@ -70,7 +71,7 @@ def test_judge_failure_logs_a_warning(broken_openai, app_and_client, db_session,
         table={QUERY: [{"name": "search_person", "args": {"query": "팀장"}}]}, intents={QUERY: "query"}
     )
 
-    client.post("/chat", json={"utterance": QUERY})
+    send(client, QUERY)
 
     assert _warnings(caplog) == [_ai_failure("judge")]
 
@@ -85,7 +86,7 @@ def test_query_answer_failure_logs_a_warning(broken_openai, app_and_client, db_s
     )
     app.dependency_overrides[get_judge] = lambda: FakeJudge(table={person.id: 0.95})
 
-    client.post("/chat", json={"utterance": QUERY})
+    send(client, QUERY)
 
     assert _warnings(caplog) == [_ai_failure("query_answer")]
 

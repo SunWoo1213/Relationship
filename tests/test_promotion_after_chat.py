@@ -17,6 +17,7 @@ from app.jobs import store, work
 from app.main import create_app
 from app.tools.context import ToolContext
 from tests.auth_helpers import committed_login
+from tests.chat_client import send
 from tests.fake_openai_server import fake_openai_env
 from tests.job_helpers import NOW, JobTitleExtractor, add_events, claimed, create_person, rows
 
@@ -88,7 +89,7 @@ def test_the_fifth_story_queues_a_job_and_asks_the_ai_nothing(app, client, perso
     app.dependency_overrides[get_judge] = lambda: FakeJudge(table={person: 0.95})
 
     with fake_openai_env(monkeypatch) as ai:
-        resp = client.post("/chat", json={"utterance": "또 먹었어"})
+        resp = send(client, "또 먹었어")
 
     assert (resp.status_code, resp.json()["stored"]["events"]) == (200, 1)
     assert ai.requests == []
@@ -141,7 +142,7 @@ def test_the_account_is_locked_while_saving_but_not_while_an_alias_is_embedded(
     app.dependency_overrides[get_judge] = lambda: FakeJudge(table={person: 0.95})
     propose(app, {"민수 별명은 곰돌이": [update("민수", new_alias=" 곰돌이 ")]})
 
-    resp = client.post("/chat", json={"utterance": "민수 별명은 곰돌이"})
+    resp = send(client, "민수 별명은 곰돌이")
 
     assert resp.status_code == 200
     assert saving == [True]
@@ -171,13 +172,10 @@ def test_two_chats_that_write_the_same_alias_are_both_saved(app, client, fake_em
     app.dependency_overrides[get_judge] = Judge
     propose(app, {"첫째": [meal("곰돌이"), meal("지훈")], "둘째": [update("민수", new_alias="곰돌이")]})
 
-    def send(utterance):
-        return client.post("/chat", json={"utterance": utterance})
-
     with ThreadPoolExecutor(2) as pool:
-        first = pool.submit(send, "첫째")
+        first = pool.submit(send, client, "첫째")
         assert first_is_at_its_second_person.wait(10)
-        second = pool.submit(send, "둘째")
+        second = pool.submit(send, client, "둘째")
         wait_until(lambda: second.done() or rows(WAITING_FOR_A_LOCK) == [(1,)])
         second_is_done_or_waiting.set()
         statuses = [first.result(20).status_code, second.result(20).status_code]

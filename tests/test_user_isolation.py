@@ -62,6 +62,7 @@ from app.tools import add_event, add_schedule, answer_question, get_briefing, up
 from app.tools.context import ToolContext
 from app.tools.types import PersonNotFound, QuestionNotFound
 from tests.auth_helpers import logged_in_client, make_ctx, make_user
+from tests.chat_client import send
 
 pytestmark = pytest.mark.dbtest
 
@@ -451,7 +452,7 @@ def test_my_own_question_flow_still_works_and_creates_my_person(world, monkeypat
     )
     before = _counts(world.db)
 
-    r1 = client_c.post("/chat", json={"utterance": utterance})
+    r1 = send(client_c, utterance)
     assert r1.status_code == 200
     assert r1.json()["session_id"] == f"chat:{c_id}"
     pq = r1.json()["pending_question"]
@@ -506,9 +507,7 @@ def test_my_own_question_flow_still_works_and_creates_my_person(world, monkeypat
 
 
 def test_chat_session_id_is_account_session_and_header_is_ignored(world):
-    resp = world.client_a.post(
-        "/chat", json={"utterance": "안녕"}, headers={"X-Session-Id": f"chat:{B_ID}"}
-    )
+    resp = send(world.client_a, "안녕", headers={"X-Session-Id": f"chat:{B_ID}"})
     assert resp.status_code == 200
     assert resp.json()["session_id"] == f"chat:{A_ID}"
     sessions = {
@@ -522,7 +521,7 @@ def test_chat_session_id_is_account_session_and_header_is_ignored(world):
 
 
 def test_chat_session_id_without_header_is_account_session(world):
-    resp = world.client_b.post("/chat", json={"utterance": "안녕"})
+    resp = send(world.client_b, "안녕")
     assert resp.json()["session_id"] == f"chat:{B_ID}"
 
 
@@ -549,7 +548,7 @@ def test_loop_resolving_to_other_users_person_ends_with_person_not_found(world, 
         select(func.count()).select_from(AgentTrace).where(AgentTrace.session_id == f"chat:{B_ID}")
     ).scalar_one()
 
-    resp = world.client_a.post("/chat", json={"utterance": utterance})
+    resp = send(world.client_a, utterance)
 
     assert resp.status_code == 200
     body = resp.json()

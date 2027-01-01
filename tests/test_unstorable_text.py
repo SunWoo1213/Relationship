@@ -9,6 +9,7 @@ from app.api.deps import get_embedder, get_proposer, get_session
 from app.api.schemas import ChatIn
 from app.main import create_app
 from tests.auth_helpers import logged_in_client
+from tests.chat_client import send
 
 NUL = "민수\x00랑 저녁"
 LONE_SURROGATE = "민수\ud800랑 저녁"
@@ -54,7 +55,7 @@ def test_text_the_database_cannot_store_never_becomes_a_server_error(client, pat
 
 
 def test_a_refused_request_does_not_repeat_what_was_sent(client):
-    resp = client.post("/chat", json={"utterance": NUL})
+    resp = send(client, NUL)
 
     assert resp.status_code == 422
     assert "저녁" not in resp.text

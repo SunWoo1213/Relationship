@@ -48,6 +48,7 @@ from app.main import create_app
 from app.push.types import FakePushSender
 from app.settings import PRIVACY_NOTICE_VERSION
 from tests.auth_helpers import logged_in_client, make_user
+from tests.chat_client import send
 from tests.test_push_wiring import _generate_vapid_key_pair
 
 pytestmark = pytest.mark.dbtest
@@ -300,7 +301,7 @@ def test_unconsented_chat_is_403_and_touches_no_llm_no_rows(app_, db_session) ->
     traces = _count(db_session, AgentTrace)
     messages = _count(db_session, ChatMessage)
 
-    resp = client.post("/chat", json={"utterance": "김 대리랑 점심 먹었어"})
+    resp = send(client, "김 대리랑 점심 먹었어")
 
     assert resp.status_code == 403
     assert resp.json() == NOTICE_REQUIRED_403
@@ -356,7 +357,7 @@ def test_unconsented_answers_is_403_then_200_after_notice_accepted(
     app_.dependency_overrides[get_proposer] = lambda: FakeProposer(table={utterance: calls})
     app_.dependency_overrides[get_judge] = lambda: FakeJudge(table={})
     app_.dependency_overrides[get_embedder] = lambda: fake_embedder
-    chat = client.post("/chat", json={"utterance": utterance})
+    chat = send(client, utterance)
     assert chat.status_code == 200
     question = chat.json()["pending_question"]
     assert question["kind"] == "new_person"
@@ -408,7 +409,7 @@ def test_higher_notice_version_account_is_not_required_and_chat_passes(app_, db_
     app_.dependency_overrides[get_judge] = lambda: FakeJudge(table={})
     app_.dependency_overrides[get_embedder] = lambda: (lambda texts: [])
 
-    resp = client.post("/chat", json={"utterance": utterance})
+    resp = send(client, utterance)
 
     assert resp.status_code == 200
 
@@ -421,7 +422,7 @@ def test_consented_user_still_passes_the_notice_gate(app_, db_session) -> None:
     app_.dependency_overrides[get_judge] = lambda: FakeJudge(table={})
     app_.dependency_overrides[get_embedder] = lambda: (lambda texts: [])
 
-    resp = client.post("/chat", json={"utterance": utterance})
+    resp = send(client, utterance)
 
     assert resp.status_code == 200
 

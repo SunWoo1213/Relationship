@@ -19,6 +19,7 @@ from app.jobs import work
 from app.main import create_app
 from app.settings import OPENAI_DEFAULT_MODEL
 from tests.auth_helpers import logged_in_client, make_ctx
+from tests.chat_client import send
 from tests.fake_openai_server import Failure, answering_model, fake_openai_env
 from tests.job_helpers import promotion_job, rows
 
@@ -110,7 +111,7 @@ def test_record_turn_stores_which_model_proposed(answered, app_and_client, db_se
     app, client = app_and_client
     app.dependency_overrides[get_judge] = lambda: FakeJudge(table={})
 
-    resp = client.post("/chat", json={"utterance": "오늘 날씨 좋다"})
+    resp = send(client, "오늘 날씨 좋다")
 
     assert resp.status_code == 200
     assert _LOOP_ERROR_REPLY not in resp.text
@@ -129,7 +130,7 @@ def test_query_turn_stores_which_model_answered(answered, app_and_client, db_ses
     )
     app.dependency_overrides[get_judge] = lambda: FakeJudge(table={person.id: 0.95})
 
-    resp = client.post("/chat", json={"utterance": utterance})
+    resp = send(client, utterance)
 
     assert resp.status_code == 200
     out = _rows(db_session, "loop_query", CHAT_SESSION)[0].output
