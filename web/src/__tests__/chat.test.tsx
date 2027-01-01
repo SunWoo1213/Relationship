@@ -32,6 +32,7 @@ const NO_STORE = { persons: 0, events: 0, schedules: 0 }
 
 function chatOut(patch: Partial<ChatOut> = {}): ChatOut {
   return {
+    turn: { key: '3f2b8c1e-0000-4000-8000-000000000001', status: 'done', error: null },
     reply: '응답입니다',
     session_id: 'sess-1',
     stored: NO_STORE,
@@ -462,6 +463,90 @@ describe('오류 안내', () => {
     render(<ChatScreen />)
     expect(await screen.findByRole('alert')).toHaveTextContent(NOTICE.historyFailed)
     expect(screen.getByText(NOTICE.empty)).toBeInTheDocument()
+  })
+})
+
+describe('보낸 말마다 번호를 붙이고, 답하지 못한 말을 알려 준다', () => {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  const turn = (status: 'running' | 'done' | 'failed', error: 'ai_unavailable' | null = null) => ({
+    key: '3f2b8c1e-0000-4000-8000-000000000001',
+    status,
+    error,
+  })
+  const bubbles = () =>
+    Array.from(screen.getByTestId('message-list').querySelectorAll('[data-role]')).map((el) => [
+      el.getAttribute('data-role'),
+      el.querySelector('p')?.textContent ?? el.textContent,
+    ])
+
+  it('말 하나에 UUID 하나를 보내고, 다음 말에는 새 것을 보낸다', async () => {
+    const fetchFn = install(routerWith({ '/api/chat': () => json(chatOut()) }))
+    render(<ChatScreen />)
+    await sendText('안녕')
+    await screen.findByText('응답입니다')
+    await sendText('또 안녕')
+    await waitFor(() => expect(screen.getAllByText('응답입니다')).toHaveLength(2))
+
+    const keys = callsTo(fetchFn, '/api/chat').map((call) => headersOf(call)['Idempotency-Key'])
+    expect(keys).toEqual([expect.stringMatching(UUID), expect.stringMatching(UUID)])
+    expect(keys[0]).not.toBe(keys[1])
+  })
+
+  it('답하지 못한 말은 그대로 두고 아래에 알린 뒤, 다음 말을 보낼 수 있다', async () => {
+    const replies = [
+      chatOut({ turn: turn('failed', 'ai_unavailable'), reply: null, stored: null }),
+      chatOut({ reply: '이제 됩니다' }),
+    ]
+    install(routerWith({ '/api/chat': () => json(replies.shift()) }))
+    render(<ChatScreen />)
+    await sendText('민수랑 저녁')
+    await screen.findByText(NOTICE.turnFailed)
+    expect(screen.queryByRole('link', { name: NOTICE.personsLink })).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    await sendText('다시 민수랑 저녁')
+    await screen.findByText('이제 됩니다')
+
+    expect(bubbles()).toEqual([
+      ['user', '민수랑 저녁'],
+      ['bot', NOTICE.turnFailed],
+      ['user', '다시 민수랑 저녁'],
+      ['bot', '이제 됩니다'],
+    ])
+  })
+
+  it('다시 열어도 답하지 못한 말 아래에만 알림이 보인다', async () => {
+    const row = (id: number, role: string, content: string, of: unknown) => ({
+      id,
+      role,
+      content,
+      question_id: null,
+      created_at: '2026-12-30T09:00:00Z',
+      turn: of,
+    })
+    install(
+      routerWith({
+        '/api/chat/history?limit=50': () =>
+          json([
+            row(1, 'user', '옛 말', null),
+            row(2, 'assistant', '옛 답', null),
+            row(3, 'user', '실패한 말', turn('failed', 'ai_unavailable')),
+            row(4, 'user', '저장된 말', turn('done')),
+            row(5, 'assistant', '저장된 답', null),
+            row(6, 'user', '도는 중인 말', turn('running')),
+          ]),
+      }),
+    )
+    render(<ChatScreen />)
+    await screen.findByText('도는 중인 말')
+    expect(bubbles()).toEqual([
+      ['user', '옛 말'],
+      ['bot', '옛 답'],
+      ['user', '실패한 말'],
+      ['bot', NOTICE.turnFailed],
+      ['user', '저장된 말'],
+      ['bot', '저장된 답'],
+      ['user', '도는 중인 말'],
+    ])
   })
 })
 
