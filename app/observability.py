@@ -45,8 +45,8 @@ def response_headers() -> dict[str, str]:
 
 
 @contextmanager
-def job_scope() -> Iterator[None]:
-    token = _current.set(RequestInfo(f"job-{uuid.uuid4().hex}"))
+def job_scope(name: str | None = None) -> Iterator[None]:
+    token = _current.set(RequestInfo(f"job-{name or uuid.uuid4().hex}"))
     try:
         yield
     finally:
