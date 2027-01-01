@@ -178,3 +178,48 @@ def test_a_judge_that_times_out_is_logged_as_one_call_with_its_reason(app, clien
         ("ai_call", "timeout"),
         ("step_failed", "timeout"),
     ]
+
+
+def test_an_alias_written_meanwhile_does_not_make_a_chat_ask_the_judge_again(app, client, ai, people):
+    def someone_adds_an_alias(step):
+        if step == "judge":
+            rows(
+                "INSERT INTO person_aliases (person_id, alias, source) VALUES (:p, :a, 'system')",
+                p=people["민수"],
+                a=f"별명{len(ai.steps)}",
+            )
+
+    ai.during = someone_adds_an_alias
+    propose(app, {"먹었어": [meal("민수")]})
+
+    resp = client.post("/chat", json={"utterance": "먹었어"})
+
+    assert (resp.status_code, resp.json()["stored"]["events"]) == (200, 1)
+    assert ai.steps == ["embed", "judge"]
+
+
+def test_a_person_changed_meanwhile_makes_a_chat_ask_the_judge_again(app, client, ai, people):
+    def someone_renames_the_person_once(step):
+        if ai.steps == ["embed", "judge"]:
+            rows("UPDATE persons SET display_name = '김민수' WHERE id = :p", p=people["민수"])
+
+    ai.during = someone_renames_the_person_once
+    propose(app, {"먹었어": [meal("민수")]})
+
+    resp = client.post("/chat", json={"utterance": "먹었어"})
+
+    assert (resp.status_code, resp.json()["stored"]["events"]) == (200, 1)
+    assert ai.steps == ["embed", "judge", "judge"]
+
+
+def test_a_chat_whose_answers_never_stop_going_stale_is_told_to_retry_and_saves_nothing(app, client, ai, people):
+    def someone_keeps_renaming_the_person(step):
+        rows("UPDATE persons SET display_name = :n WHERE id = :p", n=f"민수{len(ai.steps)}", p=people["민수"])
+
+    ai.during = someone_keeps_renaming_the_person
+    propose(app, {"먹었어": [meal("민수")]})
+
+    resp = client.post("/chat", json={"utterance": "먹었어"})
+
+    assert (resp.status_code, resp.json()) == (503, {"detail": {"code": "busy"}})
+    assert rows("SELECT count(*) FROM chat_messages WHERE user_id = :u", u=client.user_id) == [(0,)]
