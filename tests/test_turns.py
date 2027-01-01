@@ -2,15 +2,22 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 import pytest
+from psycopg.errors import LockNotAvailable
+from sqlalchemy.exc import OperationalError
 
+from app import turns
+from app.agent import run_turn
 from app.api.deps import get_embedder, get_judge
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, session_scope
 from app.er.judge import FakeJudge, JudgeUnavailable
+from app.jobs import store
 from app.main import create_app
 from app.settings import LIMITS
 from tests.auth_helpers import committed_login
@@ -223,3 +230,113 @@ def test_a_chat_whose_answers_never_stop_going_stale_is_told_to_retry_and_saves_
 
     assert (resp.status_code, resp.json()) == (503, {"detail": {"code": "busy"}})
     assert rows("SELECT count(*) FROM chat_messages WHERE user_id = :u", u=client.user_id) == [(0,)]
+
+
+@contextmanager
+def account_held_by_someone_else(user_id):
+    with session_scope() as holder:
+        store.lock_account(holder, user_id)
+        yield
+
+
+def test_chats_waiting_for_one_account_do_not_hold_up_other_accounts(app, client, ai, people):
+    waiting = LIMITS.turn_connections + 2
+    propose(app, {"먹었어": [meal("민수")], "안녕": []})
+
+    with committed_login(app, SessionLocal) as stranger, ThreadPoolExecutor(waiting + 1) as pool:
+        with account_held_by_someone_else(client.user_id):
+            sent = [pool.submit(client.post, "/chat", json={"utterance": "먹었어"}) for _ in range(waiting)]
+            time.sleep(1)
+            strangers = pool.submit(stranger.post, "/chat", json={"utterance": "안녕"}).result(5)
+            still_waiting = [chat.done() for chat in sent]
+        statuses = Counter(chat.result().status_code for chat in sent)
+
+    assert strangers.status_code == 200
+    assert still_waiting == [False] * waiting
+    assert statuses == {200: waiting}
+
+
+def test_a_chat_that_waited_for_a_lock_keeps_the_answers_it_already_has(app, client, ai, people):
+    let_go = threading.Event()
+
+    def hold_the_account():
+        with account_held_by_someone_else(client.user_id):
+            held.set()
+            let_go.wait(10)
+
+    held = threading.Event()
+    propose(app, {"먹었어": [meal("민수")]})
+    with ThreadPoolExecutor(1) as pool:
+
+        def hold_while_the_judge_thinks(step):
+            if step == "judge":
+                pool.submit(hold_the_account)
+                assert held.wait(10)
+                threading.Timer(0.5, let_go.set).start()
+
+        ai.during = hold_while_the_judge_thinks
+        resp = client.post("/chat", json={"utterance": "먹었어"})
+
+    assert (resp.status_code, resp.json()["stored"]["events"]) == (200, 1)
+    assert ai.steps == ["embed", "judge"]
+
+
+def test_a_chat_that_waits_too_long_for_a_lock_is_told_to_retry_and_saves_nothing(
+    app, client, ai, people, monkeypatch
+):
+    monkeypatch.setattr(turns, "LIMITS", LIMITS._replace(db_lock_timeout_ms=300))
+    propose(app, {"먹었어": [meal("민수")]})
+
+    with account_held_by_someone_else(client.user_id):
+        started = time.monotonic()
+        resp = client.post("/chat", json={"utterance": "먹었어"})
+        waited = time.monotonic() - started
+
+    assert (resp.status_code, resp.json()) == (503, {"detail": {"code": "busy"}})
+    assert resp.headers["Retry-After"]
+    assert waited < 3
+    assert rows("SELECT count(*) FROM chat_messages WHERE user_id = :u", u=client.user_id) == [(0,)]
+
+
+def test_a_chip_pressed_twice_while_the_ai_thinks_is_saved_once(app, client, ai, people):
+    propose(app, {"둘이 먹었어": [meal("하준"), meal("지훈")]})
+    asked = client.post("/chat", json={"utterance": "둘이 먹었어"}).json()["pending_question"]
+    both_are_asking = threading.Barrier(2)
+    ai.during = lambda step: both_are_asking.wait(10) if step == "judge" else None
+
+    def press():
+        return client.post(f"/answers/{asked['question_id']}", json={"answer": "민수"})
+
+    with ThreadPoolExecutor(2) as pool:
+        pressed = [future.result(20) for future in [pool.submit(press), pool.submit(press)]]
+
+    assert sorted(resp.status_code for resp in pressed) == [200, 409]
+    (refused,) = [resp for resp in pressed if resp.status_code == 409]
+    assert refused.json()["detail"]["code"] == "already_answered"
+    assert rows("SELECT count(*) FROM events WHERE person_id = ANY(:p)", p=list(people.values())) == [(2,)]
+
+
+def test_a_judge_failure_is_logged_once_even_when_the_chat_runs_again_for_a_lock(
+    app, client, ai, people, log_text, monkeypatch
+):
+    def time_out(step):
+        if step == "judge":
+            raise JudgeUnavailable("timeout")
+
+    def lose_the_lock_once(*args, **kwargs):
+        done = run_turn(*args, **kwargs)
+        runs.append(done)
+        if len(runs) == 1:
+            raise OperationalError("", {}, LockNotAvailable())
+        return done
+
+    runs = []
+    monkeypatch.setattr("app.api.routes.run_turn", lose_the_lock_once)
+    ai.during = time_out
+    propose(app, {"먹었어": [meal("민수")]})
+
+    resp = client.post("/chat", json={"utterance": "먹었어"})
+
+    lines = [json.loads(line) for line in log_text().splitlines()]
+    assert (resp.status_code, len(runs)) == (200, 2)
+    assert [line["step"] for line in lines if line["message"] == "step_failed"] == ["judge"]
