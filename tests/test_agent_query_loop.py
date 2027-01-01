@@ -47,7 +47,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent.loop import resume_turn
 from app.agent.types import ResumeInput
-from app.api.deps import load_resume_input
+from app.chat.work import load_resume_input
 from app.tools.questions import answer_question
 from app.tools.types import PersonNotFound
 

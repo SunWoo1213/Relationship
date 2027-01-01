@@ -12,7 +12,8 @@ from app.agent.loop import ResolveOutcome, resume_turn, run_turn
 from app.agent.propose import FakeProposer
 from app.agent.types import Proposal, ToolCallProposal
 from app.settings import LOOP_MAX_RESUME_BYTES
-from app.api.deps import get_embedder, get_judge, get_proposer, get_session, load_resume_input
+from app.api.deps import get_embedder, get_judge, get_proposer, get_session
+from app.chat.work import load_resume_input
 from app.db.models import ALIAS_SOURCES, AgentTrace, Event, FactSource, Job, Person, PersonAlias, PersonFact
 from app.er.judge import FakeJudge
 from app.main import create_app

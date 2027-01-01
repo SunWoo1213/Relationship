@@ -64,10 +64,10 @@ def running_worker(monkeypatch):
     monkeypatch.setattr(worker, "UPKEEP_SECONDS", 0.05)
     stop = threading.Event()
     thread = threading.Thread(target=worker.loop, args=(stop,))
-    with fake_openai_env(monkeypatch):
+    with fake_openai_env(monkeypatch) as fake_openai:
         thread.start()
         try:
-            yield
+            yield fake_openai
         finally:
             stop.set()
             thread.join(timeout=10)
