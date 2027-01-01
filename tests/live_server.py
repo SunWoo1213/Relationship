@@ -15,8 +15,13 @@ def cookie_header(cookies: httpx.Cookies) -> dict[str, str]:
 
 
 @contextmanager
-def serve(app: FastAPI, cookies: httpx.Cookies | None = None) -> Iterator[httpx.Client]:
-    server = uvicorn.Server(uvicorn.Config(app, port=0, log_config=None, lifespan="on"))
+def serve(
+    app: FastAPI, cookies: httpx.Cookies | None = None, seconds_to_stop: int | None = None
+) -> Iterator[httpx.Client]:
+    config = uvicorn.Config(
+        app, port=0, log_config=None, lifespan="on", timeout_graceful_shutdown=seconds_to_stop
+    )
+    server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run)
     thread.start()
     while not server.started:

@@ -74,4 +74,5 @@ def test_compose_gives_the_backend_time_to_answer_open_requests_and_then_finish_
     grace = _setting(_service_blocks(_read(COMPOSE))["backend"], "stop_grace_period")
     answering = re.search(r"--timeout-graceful-shutdown (\d+)", _read(ENTRYPOINT))
     assert answering and grace
+    assert LIMITS.turn_answer_wait_seconds < int(answering.group(1))
     assert int(answering.group(1)) + LIMITS.turn_shutdown_seconds < int(grace.removesuffix("s"))
