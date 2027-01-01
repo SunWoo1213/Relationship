@@ -468,6 +468,7 @@ describe('사이드바의 인물 목록 (결정 N)', () => {
         '/api/chat': () => {
           body = [PERSONS[1], PERSONS[0]]
           return json({
+            turn: { key: '3f2b8c1e-0000-4000-8000-000000000001', status: 'done', error: null, retry_until: null },
             reply: 'ok',
             session_id: 's1',
             stored: { persons: 1, events: 0, schedules: 0 },
@@ -496,6 +497,7 @@ describe('사이드바의 인물 목록 (결정 N)', () => {
         '/api/questions/pending': () => json([]),
         '/api/chat': () =>
           json({
+            turn: { key: '3f2b8c1e-0000-4000-8000-000000000001', status: 'done', error: null, retry_until: null },
             reply: 'ok',
             session_id: 's1',
             stored: { persons: 0, events: 2, schedules: 0 },

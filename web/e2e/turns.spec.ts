@@ -1,0 +1,98 @@
+import { expect, test, type Page } from '@playwright/test'
+import { expectNoStrayRequests, installFakeApi, type ApiCall, type ApiTable, type FakeReply } from './fixtures.ts'
+
+const Q3 = { question_id: 3, status: 'pending', kind: 'identity', question: '어느 민수인가요?', options: ['민수 (친구)', '민수 (직장)'] }
+
+const turn = (key: string, patch: object) => ({
+  turn: { key, status: 'done', error: null, retry_until: null, ...patch },
+  reply: null,
+  session_id: 's-1',
+  stored: null,
+  pending_question: null,
+  stop_reason: null,
+  trace_ids: [],
+})
+const keyOf = (call: ApiCall) => call.headers['idempotency-key'] ?? call.path.split('/')[4]
+const answer = (key: string, reply: string): FakeReply => ({
+  json: { ...turn(key, {}), reply, stored: { persons: 0, events: 1, schedules: 0 } },
+})
+const running = (key: string, status: number): FakeReply => ({
+  status,
+  json: turn(key, { status: 'running' }),
+  headers: { 'Retry-After': '1' },
+})
+
+function inOrder(...replies: ((key: string) => FakeReply)[]) {
+  let n = 0
+  return (call: ApiCall) => replies[Math.min(n++, replies.length - 1)](keyOf(call))
+}
+
+async function open(page: Page, baseURL: string, table: ApiTable) {
+  const api = await installFakeApi(page, baseURL, {
+    'GET /api/persons': { json: [] },
+    'GET /api/questions/pending': { json: [] },
+    ...table,
+  })
+  await page.goto('/#/chat')
+  await expect(page.getByRole('log', { name: '대화' })).toBeVisible()
+  return api
+}
+
+async function fixKeys(page: Page) {
+  await page.addInitScript(() => {
+    let n = 0
+    crypto.randomUUID = () => `00000000-0000-4000-8000-00000000000${++n}`
+  })
+}
+const KEY = '00000000-0000-4000-8000-000000000001'
+
+async function say(page: Page, text: string) {
+  const box = page.getByRole('textbox', { name: '메시지 입력' })
+  await box.fill(text)
+  await box.press('Enter')
+}
+
+const bubbles = (page: Page) => page.locator('[data-role]')
+
+test('답이 늦어 202 를 받으면 물어보다가 답을 한 번 보여 준다', async ({ page, baseURL }) => {
+  await fixKeys(page)
+  const api = await open(page, baseURL!, {
+    'POST /api/chat': (call) => running(keyOf(call), 202),
+    [`GET /api/chat/turns/${KEY}`]: inOrder((key) => running(key, 200), (key) => answer(key, '기억했어요: 이벤트 1건.')),
+  })
+  await say(page, '민수랑 저녁')
+  await expect(page.getByText('답을 만드는 중')).toBeVisible()
+  await expect(bubbles(page)).toContainText(['민수랑 저녁', '기억했어요: 이벤트 1건.'])
+  await expect(bubbles(page)).toHaveCount(2)
+  await expect(page.getByText('답을 만드는 중')).toHaveCount(0)
+  expect(api.callsTo('POST /api/chat')).toHaveLength(1)
+  expectNoStrayRequests(api, baseURL!)
+})
+
+test('보내는 도중 연결이 끊기면 같은 열쇠로 다시 보내고 답을 한 번 보여 준다', async ({ page, baseURL }) => {
+  const api = await open(page, baseURL!, {
+    'POST /api/chat': inOrder(() => ({ json: null, cut: true }), () => ({ status: 502, json: null }), (key) => answer(key, '기억했어요: 이벤트 1건.')),
+  })
+  await say(page, '민수랑 저녁')
+  await expect(bubbles(page)).toContainText(['민수랑 저녁', '기억했어요: 이벤트 1건.'])
+  await expect(bubbles(page)).toHaveCount(2)
+  const sent = api.callsTo('POST /api/chat')
+  expect(sent).toHaveLength(3)
+  expect(new Set(sent.map(keyOf)).size).toBe(1)
+  expect(sent.map((call) => call.body)).toEqual(Array(3).fill({ utterance: '민수랑 저녁' }))
+  expectNoStrayRequests(api, baseURL!)
+})
+
+test('칩 답이 202 가 된 뒤 답이 오고, 누른 글자가 내 말로 보인다', async ({ page, baseURL }) => {
+  await fixKeys(page)
+  const api = await open(page, baseURL!, {
+    'GET /api/questions/pending': { json: [Q3] },
+    'POST /api/answers/3': (call) => running(keyOf(call), 202),
+    [`GET /api/chat/turns/${KEY}`]: inOrder((key) => running(key, 200), (key) => answer(key, '친구 민수로 기억했어요.')),
+  })
+  await page.getByRole('button', { name: '민수 (친구)' }).click()
+  await expect(bubbles(page)).toContainText(['어느 민수인가요?', '민수 (친구)', '친구 민수로 기억했어요.'])
+  await expect(page.getByRole('button', { name: '민수 (직장)' })).toBeDisabled()
+  expect(api.callsTo('POST /api/answers/3')).toHaveLength(1)
+  expectNoStrayRequests(api, baseURL!)
+})

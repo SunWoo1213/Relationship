@@ -19,7 +19,7 @@ test('발화를 보내면 칩이 뜨고, 눌러 재개된 reply 가 보이며, �
     'GET /api/questions/pending': () => ({ json: pending }),
     'POST /api/chat': () => {
       pending = [q7]
-      return { json: { reply: '민지가 누구인지 확인할게요.', session_id: 's-1', stored: stored0, pending_question: q7, stop_reason: 'ask_user', trace_ids: [1] } }
+      return { json: { ...answered, reply: '민지가 누구인지 확인할게요.', pending_question: q7, stop_reason: 'ask_user', trace_ids: [1] } }
     },
     'POST /api/answers/7': () => {
       pending = [q8]

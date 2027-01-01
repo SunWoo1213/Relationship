@@ -15,6 +15,8 @@ export interface ApiCall {
 export interface FakeReply {
   status?: number
   json: unknown
+  headers?: Record<string, string>
+  cut?: true
 }
 
 /** 표의 키는 `"GET /api/persons"` 처럼 `메서드 경로(쿼리 포함)`. 값이 함수면 요청마다 새로 답한다(상태가 있는 가짜). */
@@ -79,6 +81,10 @@ export async function installFakeApi(page: Page, baseURL: string, givenTable: Ap
     }
     calls.push(call)
     const reply = typeof entry === 'function' ? entry(call) : entry
+    if (reply.cut) {
+      await route.abort('connectionreset')
+      return
+    }
     const status = reply.status ?? 200
     // 204 는 본문이 없다(로그아웃 — 계약 표).
     if (status === 204) {
@@ -88,6 +94,7 @@ export async function installFakeApi(page: Page, baseURL: string, givenTable: Ap
     await route.fulfill({
       status,
       contentType: 'application/json',
+      headers: reply.headers,
       body: JSON.stringify(reply.json),
     })
   })

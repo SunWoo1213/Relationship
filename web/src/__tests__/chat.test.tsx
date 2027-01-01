@@ -32,7 +32,7 @@ const NO_STORE = { persons: 0, events: 0, schedules: 0 }
 
 function chatOut(patch: Partial<ChatOut> = {}): ChatOut {
   return {
-    turn: { key: '3f2b8c1e-0000-4000-8000-000000000001', status: 'done', error: null },
+    turn: { key: '3f2b8c1e-0000-4000-8000-000000000001', status: 'done', error: null, retry_until: null },
     reply: '응답입니다',
     session_id: 'sess-1',
     stored: NO_STORE,
@@ -396,43 +396,9 @@ describe('확인 칩 (결정 E)', () => {
     for (const b of within(screen.getByTestId('chips-4')).getAllByRole('button')) expect(b).toBeEnabled()
     expect(callsTo(fetchFn, '/api/answers/3')).toHaveLength(1)
   })
-
-  it('답 전송이 5xx 로 실패하면 안내 한 줄을 띄우고 칩은 다시 누를 수 있다', async () => {
-    install(
-      routerWith({
-        '/api/questions/pending': () => json([pq(3, ['가', '나'])]),
-        '/api/answers/3': () => json({ detail: { code: 'internal_error' } }, 500),
-      }),
-    )
-    render(<ChatScreen />)
-    await userEvent.setup().click(await screen.findByRole('button', { name: '가' }))
-    expect(await screen.findByText(NOTICE.failed)).toBeInTheDocument()
-    for (const b of within(screen.getByTestId('chips-3')).getAllByRole('button')) expect(b).toBeEnabled()
-  })
 })
 
 describe('오류 안내', () => {
-  it('POST /api/chat 이 5xx 면 안내 한 줄', async () => {
-    install(routerWith({ '/api/chat': () => json({ detail: { code: 'internal_error' } }, 500) }))
-    render(<ChatScreen />)
-    await sendText('안녕')
-    expect(await screen.findByText(NOTICE.failed)).toBeInTheDocument()
-    expect(screen.getByText('안녕')).toBeInTheDocument()
-  })
-
-  it('네트워크 실패(fetch 거부)면 안내 한 줄', async () => {
-    install(
-      routerWith({
-        '/api/chat': () => {
-          throw new TypeError('Failed to fetch')
-        },
-      }),
-    )
-    render(<ChatScreen />)
-    await sendText('안녕')
-    expect(await screen.findByText(NOTICE.failed)).toBeInTheDocument()
-  })
-
   it('진입 시 복원 요청만 실패하면 한 줄 안내가 뜨고 빈 상태 안내도 남는다 (R-U5-2)', async () => {
     install((url) => {
       if (url === '/api/chat/history?limit=50') return json([])
@@ -459,6 +425,7 @@ describe('보낸 말마다 번호를 붙이고, 답하지 못한 말을 알려 �
     key: '3f2b8c1e-0000-4000-8000-000000000001',
     status,
     error,
+    retry_until: status === 'failed' ? '2999-01-01T00:00:00Z' : null,
   })
   const bubbles = () =>
     Array.from(screen.getByTestId('message-list').querySelectorAll('[data-role]')).map((el) => [
@@ -487,7 +454,7 @@ describe('보낸 말마다 번호를 붙이고, 답하지 못한 말을 알려 �
     install(routerWith({ '/api/chat': () => json(replies.shift()) }))
     render(<ChatScreen />)
     await sendText('민수랑 저녁')
-    await screen.findByText(NOTICE.turnFailed)
+    await screen.findByText(NOTICE.notAnswered)
     expect(screen.queryByRole('link', { name: NOTICE.personsLink })).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
     await sendText('다시 민수랑 저녁')
@@ -495,7 +462,6 @@ describe('보낸 말마다 번호를 붙이고, 답하지 못한 말을 알려 �
 
     expect(bubbles()).toEqual([
       ['user', '민수랑 저녁'],
-      ['bot', NOTICE.turnFailed],
       ['user', '다시 민수랑 저녁'],
       ['bot', '이제 됩니다'],
     ])
@@ -533,7 +499,7 @@ describe('보낸 말마다 번호를 붙이고, 답하지 못한 말을 알려 �
     render(<ChatScreen />)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: '가' }))
-    await screen.findByText(NOTICE.turnFailed)
+    await screen.findByText(NOTICE.notAnswered)
     await user.click(screen.getByRole('button', { name: '가' }))
 
     expect(screen.queryByRole('alert')).toBeNull()
@@ -571,189 +537,12 @@ describe('보낸 말마다 번호를 붙이고, 답하지 못한 말을 알려 �
       ['user', '옛 말'],
       ['bot', '옛 답'],
       ['user', '실패한 말'],
-      ['bot', NOTICE.turnFailed],
       ['user', '저장된 말'],
       ['bot', '저장된 답'],
       ['user', '도는 중인 말'],
     ])
-  })
-})
-
-describe('5xx 뒤에 저장됐는지 확인한다', () => {
-  const HISTORY = '/api/chat/history?limit=50'
-  const row = (id: number, role: 'user' | 'assistant', content: string, question_id: number | null = null) => ({
-    id,
-    role,
-    content,
-    question_id,
-    created_at: '2026-12-30T09:00:00Z',
-  })
-  const failed = () => json({ detail: { code: 'internal_error' } }, 500)
-  const inOrder = (...replies: (() => Response)[]): Handler => {
-    let n = 0
-    return () => replies[Math.min(n++, replies.length - 1)]()
-  }
-  const box = () => screen.getByRole('textbox', { name: '메시지 입력' })
-  const bubbles = () =>
-    Array.from(screen.getByTestId('message-list').querySelectorAll('[data-role]')).map((el) => [
-      el.getAttribute('data-role'),
-      el.querySelector('p')?.textContent ?? el.textContent,
-    ])
-
-  it('채팅이 이미 저장됐으면 그 답과 칩을 보여 주고 다시 보내라고 하지 않는다', async () => {
-    const fetchFn = install(
-      routerWith({
-        '/api/chat': failed,
-        [HISTORY]: inOrder(
-          () => json([row(1, 'user', '지난 말'), row(2, 'assistant', '지난 답')]),
-          () =>
-            json([
-              row(1, 'user', '지난 말'),
-              row(2, 'assistant', '지난 답'),
-              row(3, 'user', '민수랑 저녁'),
-              row(4, 'assistant', '어느 민수인가요?', 9),
-            ]),
-        ),
-        '/api/questions/pending': inOrder(
-          () => json([]),
-          () => json([pq(9, ['민수 (친구)', '민수 (직장)'], '어느 민수인가요?')]),
-        ),
-      }),
-    )
-    render(<ChatScreen />)
-    await screen.findByText('지난 답')
-    await sendText('민수랑 저녁')
-
-    const chips = await screen.findByTestId('chips-9')
-    expect(within(chips).getAllByRole('button').map((b) => b.textContent)).toEqual(['민수 (친구)', '민수 (직장)'])
-    expect(bubbles()).toEqual([
-      ['user', '지난 말'],
-      ['bot', '지난 답'],
-      ['user', '민수랑 저녁'],
-      ['bot', '어느 민수인가요?'],
-    ])
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(box()).toHaveValue('')
-    expect(callsTo(fetchFn, '/api/chat')).toHaveLength(1)
-  })
-
-  it('저장되지 않았으면 쓴 글을 입력 칸에 돌려준다 — 예전에 쓴 같은 글에 속지 않는다', async () => {
-    install(
-      routerWith({
-        '/api/chat': failed,
-        [HISTORY]: () => json([row(1, 'user', '민수랑 저녁'), row(2, 'assistant', '지난 답')]),
-      }),
-    )
-    render(<ChatScreen />)
-    await screen.findByText('지난 답')
-    await sendText('민수랑 저녁')
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(NOTICE.failed)
-    expect(box()).toHaveValue('민수랑 저녁')
-    expect(bubbles()).toEqual([
-      ['user', '민수랑 저녁'],
-      ['bot', '지난 답'],
-    ])
-  })
-
-  it('방금 성공한 같은 글이 기록에 있어도 두 번째 글이 저장된 것으로 보지 않는다', async () => {
-    install(
-      routerWith({
-        '/api/chat': inOrder(() => json(chatOut({ reply: '첫 답' })), failed),
-        [HISTORY]: inOrder(
-          () => json([]),
-          () => json([row(1, 'user', '안녕'), row(2, 'assistant', '첫 답')]),
-        ),
-      }),
-    )
-    render(<ChatScreen />)
-    await sendText('안녕')
-    await screen.findByText('첫 답')
-    await sendText('안녕')
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(NOTICE.failed)
-    expect(box()).toHaveValue('안녕')
-    expect(screen.getAllByText('첫 답')).toHaveLength(1)
-  })
-
-  it('기록을 다시 읽지 못해도 쓴 글은 남는다', async () => {
-    install(routerWith({ '/api/chat': failed, [HISTORY]: inOrder(() => json([]), failed) }))
-    render(<ChatScreen />)
-    await sendText('민수랑 저녁')
-    expect(await screen.findByRole('alert')).toHaveTextContent(NOTICE.failed)
-    expect(box()).toHaveValue('민수랑 저녁')
-  })
-
-  it('처음 기록을 못 읽은 화면은 같은 글이 있어도 저장됐다고 단정하지 않는다', async () => {
-    install(
-      routerWith({
-        '/api/chat': failed,
-        [HISTORY]: inOrder(failed, () => json([row(1, 'user', '민수랑 저녁'), row(2, 'assistant', '지난 답')])),
-      }),
-    )
-    render(<ChatScreen />)
-    await screen.findByText(NOTICE.historyFailed)
-    await sendText('민수랑 저녁')
-    expect(await screen.findByText(NOTICE.failed)).toBeInTheDocument()
-    expect(box()).toHaveValue('민수랑 저녁')
-  })
-
-  it('기다리는 동안 새로 친 글과 돌려받은 글이 둘 다 남는다', async () => {
-    let release: (r: Response) => void = () => {}
-    install(routerWith({ '/api/chat': () => new Promise<Response>((resolve) => (release = resolve)) }))
-    render(<ChatScreen />)
-    const user = await sendText('첫 글')
-    await user.type(box(), '새 글')
-    release(failed())
-    expect(await screen.findByRole('alert')).toHaveTextContent(NOTICE.failed)
-    expect(box()).toHaveValue('첫 글\n새 글')
-  })
-
-  it('칩 답이 이미 저장됐으면 그 답을 보여 주고 칩은 고른 채로 둔다', async () => {
-    install(
-      routerWith({
-        '/api/answers/3': failed,
-        [HISTORY]: inOrder(
-          () => json([row(1, 'assistant', '질문 3', 3)]),
-          () => json([row(1, 'assistant', '질문 3', 3), row(2, 'user', '가', 3), row(3, 'assistant', '저장했어요')]),
-        ),
-        '/api/questions/pending': inOrder(
-          () => json([pq(3, ['가', '나'])]),
-          () => json([]),
-        ),
-      }),
-    )
-    render(<ChatScreen />)
-    await userEvent.setup().click(await screen.findByRole('button', { name: '가' }))
-
-    expect(await screen.findByText('저장했어요')).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.getByRole('button', { name: '가' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: '나' })).toBeDisabled()
-  })
-
-  const busy = () => json({ detail: { code: 'busy' } }, 503)
-
-  it('서버가 바빠서 돌려보낸 글은 기록을 다시 묻지 않고 바로 입력 칸에 돌려준다', async () => {
-    const fetchFn = install(routerWith({ '/api/chat': busy }))
-    render(<ChatScreen />)
-    await sendText('민수랑 저녁')
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(NOTICE.failed)
-    expect(box()).toHaveValue('민수랑 저녁')
-    expect(callsTo(fetchFn, HISTORY)).toHaveLength(1)
-  })
-
-  it('서버가 바빠서 돌려보낸 칩은 기록을 다시 묻지 않고 바로 다시 고를 수 있다', async () => {
-    const fetchFn = install(
-      routerWith({ '/api/answers/3': busy, '/api/questions/pending': () => json([pq(3, ['가', '나'])]) }),
-    )
-    render(<ChatScreen />)
-    await userEvent.setup().click(await screen.findByRole('button', { name: '가' }))
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(NOTICE.failed)
-    expect(screen.getByRole('button', { name: '가' })).toBeEnabled()
-    expect(callsTo(fetchFn, HISTORY)).toHaveLength(1)
+    expect(screen.getAllByText(NOTICE.notAnswered)).toHaveLength(1)
+    expect(screen.getByText('실패한 말').parentElement?.parentElement).toContainElement(screen.getByText(NOTICE.notAnswered))
   })
 })
 

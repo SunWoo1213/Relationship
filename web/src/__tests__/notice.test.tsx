@@ -308,7 +308,7 @@ describe('잠금 속성 — 채팅 입력·칩 답변 (jsdom 이 보장하는 �
     const fetchFn = install({
       'GET /api/auth/me': () => json(ME_OK),
       'POST /api/chat': () =>
-        json({ reply: '응답', session_id: 's', stored: { persons: 0, events: 0, schedules: 0 }, pending_question: null, stop_reason: null, trace_ids: [] }),
+        json({ turn: { key: '3f2b8c1e-0000-4000-8000-000000000001', status: 'done', error: null, retry_until: null }, reply: '응답', session_id: 's', stored: { persons: 0, events: 0, schedules: 0 }, pending_question: null, stop_reason: null, trace_ids: [] }),
     })
     render(<App />)
     await screen.findByRole('textbox', { name: '메시지 입력' })
@@ -476,7 +476,7 @@ describe('403 notice_required 신호 (R-2) — 일반 실패와 다르게 처리
     expect(callsTo(fetchFn, 'POST /api/chat')).toHaveLength(1) // 자동 재전송 0
   })
 
-  it('POST /chat 응답을 기다리는 사이 새로 친 글자가 있으면 403 뒤에도 그대로 두고, 보낸 문장으로 덮지 않는다 (R2-3)', async () => {
+  it('POST /chat 응답을 기다리는 사이 새로 친 글자가 있으면 403 뒤에도 덮지 않고, 보낸 문장을 그 앞에 돌려준다 (R2-3)', async () => {
     let release: (r: Response) => void = () => {}
     install({
       'GET /api/auth/me': () => json(ME),
@@ -489,7 +489,7 @@ describe('403 notice_required 신호 (R-2) — 일반 실패와 다르게 처리
     fireEvent.change(input(), { target: { value: '새로 치는 중' } })
     release(NOTICE_403())
     expect(await screen.findByRole('region', { name: PANEL_TITLE })).toBeInTheDocument()
-    expect(input().value).toBe('새로 치는 중')
+    expect(input().value).toBe('첫 문장\n새로 치는 중')
   })
 
   it('POST /answers/{id} 403 → 안내 영역·일반 실패 문구 0·칩은 선택이 풀리고 잠금 상태로 남는다', async () => {

@@ -91,7 +91,7 @@ const BASE_TABLE: ApiTable = {
   'GET /api/briefings': { json: BRIEFINGS },
   'GET /api/auth/mcp-token': { json: { active: true, created_at: '2026-10-14T09:00:00+09:00', expires_at: '2026-10-21T09:00:00+09:00', last_used_at: '2026-10-15T08:00:00+09:00' } },
   'POST /api/chat': {
-    json: { reply: '송별회 일정을 기록했어요. 금요일 저녁 전에 브리핑을 보내 드릴게요.', session_id: 's-qa', stored: { persons: 0, events: 1, schedules: 1 }, pending_question: null, stop_reason: null, trace_ids: [9] },
+    json: { turn: { key: '3f2b8c1e-0000-4000-8000-000000000001', status: 'done', error: null, retry_until: null }, reply: '송별회 일정을 기록했어요. 금요일 저녁 전에 브리핑을 보내 드릴게요.', session_id: 's-qa', stored: { persons: 0, events: 1, schedules: 1 }, pending_question: null, stop_reason: null, trace_ids: [9] },
   },
 }
 

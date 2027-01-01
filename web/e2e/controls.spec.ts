@@ -42,7 +42,7 @@ const SIGNED_IN: ApiTable = {
   'GET /api/questions/pending': { json: [Q5] },
   'GET /api/briefings': { json: [BRIEFING_7] },
   'GET /api/auth/mcp-token': { json: { active: true, created_at: '2026-10-14T09:00:00+09:00', expires_at: '2026-10-21T09:00:00+09:00', last_used_at: null } },
-  'POST /api/chat': { json: { reply: '기록했어요.', session_id: 's', stored: { persons: 0, events: 1, schedules: 0 }, pending_question: null, stop_reason: null, trace_ids: [1] } },
+  'POST /api/chat': { json: { turn: { key: '3f2b8c1e-0000-4000-8000-000000000001', status: 'done', error: null, retry_until: null }, reply: '기록했어요.', session_id: 's', stored: { persons: 0, events: 1, schedules: 0 }, pending_question: null, stop_reason: null, trace_ids: [1] } },
 }
 
 interface Screen {
