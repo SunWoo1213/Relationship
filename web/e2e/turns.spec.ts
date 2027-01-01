@@ -143,3 +143,28 @@ test('도는 중에 새로 고쳐도 손대지 않고 답이 온다', async ({ p
   expect(api.callsTo('POST /api/chat')).toHaveLength(1)
   expectNoStrayRequests(api, baseURL!)
 })
+
+test('서버에 닿지 않은 말은 새로 고쳐도 남고, 누르면 같은 열쇠로 한 번 보낸다', async ({ page, baseURL }) => {
+  let reachable = false
+  const api = await open(page, baseURL!, {
+    'POST /api/chat': (call) => (reachable ? answer(keyOf(call), '기억했어요: 이벤트 1건.') : { json: null, cut: true }),
+  })
+  await say(page, '민수랑 저녁')
+  await expect.poll(() => api.callsTo('POST /api/chat').length).toBe(1)
+  reachable = true
+  await page.reload()
+  await expect(page.getByText('보내지 못했어요')).toBeVisible()
+  expect(api.callsTo('POST /api/chat')).toHaveLength(1)
+  const resend = page.getByRole('button', { name: '다시 보내기' })
+  expect((await resend.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  await resend.click()
+  await expect(bubbles(page)).toContainText(['민수랑 저녁', '기억했어요: 이벤트 1건.'])
+  await expect(bubbles(page)).toHaveCount(2)
+  const sent = api.callsTo('POST /api/chat')
+  expect(sent).toHaveLength(2)
+  expect(new Set(sent.map(keyOf)).size).toBe(1)
+  await page.reload()
+  await expect(page.getByRole('log', { name: '대화' })).toBeVisible()
+  await expect(page.getByText('보내지 못했어요')).toHaveCount(0)
+  expectNoStrayRequests(api, baseURL!)
+})
