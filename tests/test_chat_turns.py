@@ -106,7 +106,7 @@ def test_the_same_key_sent_after_the_answer_gets_the_same_answer_and_runs_nothin
     looked_up = client.get(status_url(str(key).upper()))
 
     assert first.status_code == 200
-    assert first.json()["turn"] == {"key": str(key), "status": "done", "error": None}
+    assert first.json()["turn"] == {"key": str(key), "status": "done", "error": None, "retry_until": None}
     assert first.json()["stored"]["events"] == 1
     assert (again.status_code, again.json()) == (200, first.json())
     assert (looked_up.status_code, looked_up.json()) == (200, first.json())
@@ -126,7 +126,7 @@ def test_the_same_key_sent_while_the_turn_runs_is_told_to_wait(app, client, ai, 
         pause.release.set()
         answered = first.result(20)
 
-    running = {"key": str(key), "status": "running", "error": None}
+    running = {"key": str(key), "status": "running", "error": None, "retry_until": None}
     assert (again.status_code, again.headers["Retry-After"]) == (202, "1")
     assert (looked_up.status_code, looked_up.headers["Retry-After"]) == (200, "1")
     assert again.json() == looked_up.json()
@@ -266,7 +266,7 @@ def test_history_shows_the_turn_of_each_message_i_sent(app, client, people):
     old, mine, answer, unanswered = client.get("/chat/history").json()
 
     assert (old["content"], old["turn"]) == ("옛말", None)
-    assert mine["turn"] == {"key": str(done), "status": "done", "error": None}
+    assert mine["turn"] == {"key": str(done), "status": "done", "error": None, "retry_until": None}
     assert (answer["role"], answer["turn"]) == ("assistant", None)
     assert (unanswered["content"], unanswered["turn"]["key"]) == (ATE, str(failed))
     assert (unanswered["turn"]["status"], unanswered["turn"]["error"]) == ("failed", "internal_error")
