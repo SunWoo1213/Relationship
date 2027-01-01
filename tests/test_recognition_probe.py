@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -105,3 +106,49 @@ def test_answer_stops_when_the_query_was_answered_by_the_fallback(serve: Any, ca
     with pytest.raises(probe.ProbeError, match=r"gpt-4o-mini.*gpt-6-luna"):
         probe.run_answer(args)
     assert _emitted(capsys.readouterr().out, "ANSWER") == []
+
+
+CARD_SPEC = {"relation": "직장"}
+ASKS = {"question_id": 7, "kind": "identity", "options": ["민수", "아니요, 다른 사람이에요"]}
+
+
+def _card_client(answer: httpx.Response) -> tuple[httpx.Client, list[httpx.Request]]:
+    pressed: list[httpx.Request] = []
+
+    def server(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/chat":
+            return httpx.Response(200, json={"stored": {"events": 0}, "pending_question": ASKS})
+        pressed.append(request)
+        return answer
+
+    return httpx.Client(base_url="http://localhost:8000", transport=httpx.MockTransport(server)), pressed
+
+
+def test_setting_up_the_card_sends_a_new_key_with_every_chip_answer(capsys: pytest.CaptureFixture[str]) -> None:
+    saved = {"turn": {"status": "done"}, "stored": {"events": 1}, "pending_question": None}
+    client, pressed = _card_client(httpx.Response(200, json=saved))
+
+    probe.setup_answer_card(client, CARD_SPEC, ["민수랑 밥", "민수랑 회의"], created=True)
+
+    assert [request.url.path for request in pressed] == ["/answers/7", "/answers/7"]
+    assert len({str(uuid.UUID(request.headers["Idempotency-Key"])) for request in pressed}) == 2
+    assert len(_emitted(capsys.readouterr().out, "SETUP")) == 2
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        httpx.Response(400, json={"detail": {"code": "idempotency_key_missing"}}),
+        httpx.Response(202, json={"turn": {"status": "running", "error": None}, "stored": None}),
+        httpx.Response(200, json={"turn": {"status": "failed", "error": "ai_unavailable"}, "stored": None}),
+    ],
+)
+def test_setting_up_the_card_stops_when_a_chip_answer_was_not_saved(
+    refused: httpx.Response, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client, _ = _card_client(refused)
+
+    with pytest.raises(probe.ProbeError, match=str(refused.status_code)):
+        probe.setup_answer_card(client, CARD_SPEC, ["민수랑 밥"], created=True)
+
+    assert _emitted(capsys.readouterr().out, "SETUP") == []
