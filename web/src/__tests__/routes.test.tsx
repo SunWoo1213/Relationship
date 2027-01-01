@@ -71,14 +71,14 @@ describe('해시 라우팅 3경로 (결정 C)', () => {
     goto('#/nope')
     const { container } = await renderApp()
     expect(container.querySelector('[data-screen="chat"]')).not.toBeNull()
-    expect(window.location.hash).toBe('#/chat')
+    await waitFor(() => expect(window.location.hash).toBe('#/chat'))
   })
 
   it('해시가 비어 있어도 #/chat 으로 보낸다', async () => {
     goto('/')
     const { container } = await renderApp()
     expect(container.querySelector('[data-screen="chat"]')).not.toBeNull()
-    expect(window.location.hash).toBe('#/chat')
+    await waitFor(() => expect(window.location.hash).toBe('#/chat'))
   })
 
   it('parseHash 경계: 숫자가 아닌 id·끝 슬래시·쿼리', () => {
