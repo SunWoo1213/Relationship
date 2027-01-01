@@ -13,10 +13,17 @@ LEASE_SECONDS = 90
 MAX_ATTEMPTS = 5
 FIRST_RETRY_SECONDS = 30
 KEEP_DONE_DAYS = 7
+WORKER_SILENT_SECONDS = 60
 
 
 class JobLost(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class Health:
+    worker_up: bool
+    has_dead: bool
 
 
 @dataclass(frozen=True)
@@ -152,3 +159,37 @@ def beat(session: Session) -> None:
             " ON CONFLICT (id) DO UPDATE SET seen_at = excluded.seen_at"
         )
     )
+
+
+def health(session: Session) -> Health:
+    row = session.execute(
+        text(
+            "SELECT EXISTS (SELECT 1 FROM worker_heartbeat"
+            "  WHERE seen_at > clock_timestamp() - make_interval(secs => :silent)),"
+            " EXISTS (SELECT 1 FROM jobs WHERE status = 'dead')"
+        ),
+        {"silent": WORKER_SILENT_SECONDS},
+    ).one()
+    return Health(*row)
+
+
+def requeue_dead(session: Session, job_id: int) -> bool:
+    person_id = session.execute(
+        text("SELECT person_id FROM jobs WHERE id = :j AND status = 'dead'"), {"j": job_id}
+    ).scalar_one_or_none()
+    if person_id is None:
+        return False
+    lock_owner(session, person_id)
+    kind = session.execute(
+        text("DELETE FROM jobs WHERE id = :j AND status = 'dead' RETURNING kind"), {"j": job_id}
+    ).scalar_one_or_none()
+    if kind is None:
+        return False
+    session.execute(
+        text(
+            "INSERT INTO jobs (kind, person_id) VALUES (:k, :p)"
+            " ON CONFLICT (person_id) WHERE status = 'queued' DO NOTHING"
+        ),
+        {"k": kind, "p": person_id},
+    )
+    return True

@@ -181,6 +181,13 @@ jobs:
           body="$(curl -fsS http://localhost:8088/api/health)"
           echo "$body"
           echo "$body" | grep -q '"db":"up"'
+      - name: 작업자가 신호를 남긴다
+        run: |
+          for _ in $(seq 20); do
+            if curl -fsS http://localhost:8088/api/health | grep -q '"worker":"up"'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
       - name: / 가 200 (정적 화면)
         run: |
           code="$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:8088/)"

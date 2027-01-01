@@ -171,6 +171,7 @@ from app.db.models import AgentTrace, User
 from app.db.session import RequestSession
 from app.embedding import EmbeddingProvider
 from app.er import Judge, JudgeUnavailable
+from app.jobs import store as job_store
 from app.memory import FactExtractor
 from app.observability import log_step_failed
 from app.push import VAPID_PARTIAL, save_subscription
@@ -191,7 +192,7 @@ _LOOP_ERROR_REPLY = "지금은 기억하지 못했어요. 잠시 뒤 다시 말�
 @router.get("/health", response_model=HealthOut)
 def health(session: RequestSession) -> HealthOut | JSONResponse:
     try:
-        session.execute(text("SELECT 1"))
+        jobs = job_store.health(session)
     except SQLAlchemyError:
         session.rollback()
         logger.exception("health_db_down")
@@ -206,7 +207,13 @@ def health(session: RequestSession) -> HealthOut | JSONResponse:
     except Exception:
         session.rollback()
         revision = None
-    return HealthOut(status="ok", db="up", alembic_revision=revision)
+    return HealthOut(
+        status="ok",
+        db="up",
+        alembic_revision=revision,
+        worker="up" if jobs.worker_up else "down",
+        jobs="dead" if jobs.has_dead else "ok",
+    )
 
 
 @router.post("/answers/{question_id}", response_model=AnswerOut)

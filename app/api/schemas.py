@@ -60,11 +60,11 @@ class AnswerIn(BaseModel):
 
 
 class HealthOut(BaseModel):
-    """`GET /health` 응답. 접속 문자열·호스트·포트·비밀번호를 담지 않는다."""
-
     status: Literal["ok", "degraded"]
     db: Literal["up", "down"]
     alembic_revision: str | None = None
+    worker: Literal["up", "down"]
+    jobs: Literal["ok", "dead"]
 
 
 #: `POST /chat` 발화 최대 길이(결정 V -- OpenAI 월 한도 보호, 시연 발화는 한두 문장).
