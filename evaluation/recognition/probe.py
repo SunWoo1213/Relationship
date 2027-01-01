@@ -178,6 +178,14 @@ def post_chat(c: httpx.Client, utterance: str) -> httpx.Response:
     return c.post("/chat", json={"utterance": utterance}, headers={"Idempotency-Key": str(uuid.uuid4())})
 
 
+def press_chip(c: httpx.Client, question_id: int, answer: str) -> dict[str, Any]:
+    r = c.post(f"/answers/{question_id}", json={"answer": answer}, headers={"Idempotency-Key": str(uuid.uuid4())})
+    pressed = r.json()
+    if pressed.get("stored") is None:
+        raise ProbeError(f"chip answer was not saved: {r.status_code} {r.text[:300]}")
+    return pressed
+
+
 def chat_turn(c: httpx.Client, utterance: str, container: str) -> dict[str, Any]:
     r = post_chat(c, utterance)
     rec: dict[str, Any] = {"status": r.status_code}
@@ -246,9 +254,6 @@ def stored_raw_utterances(c: httpx.Client) -> set[str]:
 
 
 def setup_answer_card(c: httpx.Client, spec: dict[str, Any], utterances: list[str], created: bool) -> None:
-    """준비 발화를 넣고 칩에 답해 카드에 사건을 쌓는다. 첫 새 인물 칩은 지정 관계로 확인,
-    이후 새 인물 칩은 "아니요"(중복 인물 방지), 같은 사람 확인은 후보 이름(첫 선택지)."""
-
     for utt in utterances:
         d = post_chat(c, utt).json()
         steps = []
@@ -262,9 +267,9 @@ def setup_answer_card(c: httpx.Client, spec: dict[str, Any], utterances: list[st
                 ans = opts[0]
             else:
                 ans = opts[0]
-            r2 = c.post(f"/answers/{pq['question_id']}", json={"answer": ans}).json()
-            steps.append({"kind": pq["kind"], "answer": ans, "stored": r2.get("stored")})
-            pq = r2.get("pending_question")
+            pressed = press_chip(c, pq["question_id"], ans)
+            steps.append({"kind": pq["kind"], "answer": ans, "stored": pressed["stored"]})
+            pq = pressed["pending_question"]
         emit("SETUP", {"utterance": utt, "stored": d.get("stored"), "steps": steps})
 
 
