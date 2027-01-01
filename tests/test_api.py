@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import OperationalError
 
 import app.db.session as db_session_module
@@ -96,6 +96,52 @@ def test_health_ok(client: TestClient) -> None:
     text = resp.text
     assert "postgresql://" not in text
     assert "password" not in text.lower()
+
+
+@dbtest
+@pytest.mark.parametrize(
+    "seen_ago, worker", [(None, "down"), ("5 seconds", "up"), ("59 seconds", "up"), ("61 seconds", "down")]
+)
+def test_health_says_whether_the_worker_was_seen_in_the_last_minute(client, db_session, seen_ago, worker):
+    db_session.execute(text("DELETE FROM worker_heartbeat"))
+    if seen_ago:
+        db_session.execute(
+            text("INSERT INTO worker_heartbeat (seen_at) VALUES (clock_timestamp() - CAST(:ago AS interval))"),
+            {"ago": seen_ago},
+        )
+
+    resp = client.get("/health")
+
+    assert (resp.status_code, resp.json()["status"], resp.json()["worker"]) == (200, "ok", worker)
+
+
+@dbtest
+def test_health_says_a_job_died_without_saying_how_many_or_whose(client, db_session):
+    db_session.execute(text("DELETE FROM jobs"))
+    assert client.get("/health").json()["jobs"] == "ok"
+    person_id = db_session.execute(
+        text(
+            "INSERT INTO persons (user_id, display_name, relation_tag, hierarchy)"
+            " VALUES ('health', '민수', '친구', '동') RETURNING id"
+        )
+    ).scalar_one()
+    db_session.execute(
+        text(
+            "INSERT INTO jobs (kind, person_id, status, attempt, finished_at, last_error)"
+            " VALUES ('promote', :p, 'dead', 5, now(), 'timeout')"
+        ),
+        {"p": person_id},
+    )
+
+    body = client.get("/health").json()
+
+    assert body == {
+        "status": "ok",
+        "db": "up",
+        "alembic_revision": "0007",
+        "worker": body["worker"],
+        "jobs": "dead",
+    }
 
 
 def test_health_degraded_on_db_down() -> None:
