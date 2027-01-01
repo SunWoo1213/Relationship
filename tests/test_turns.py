@@ -25,7 +25,7 @@ from tests.auth_helpers import committed_login
 from tests.chat_client import press, send
 from tests.job_helpers import rows
 from tests.live_server import cookie_header, serve
-from tests.test_promotion_after_chat import add_person, meal, propose, update
+from tests.test_promotion_after_chat import add_person, meal, propose, update, wait_until
 from tests.test_request_log import log_text as log_text
 
 pytestmark = pytest.mark.dbtest
@@ -34,6 +34,9 @@ OPEN_TRANSACTIONS = (
     "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
     " AND pid <> pg_backend_pid() AND state LIKE 'idle in transaction%'"
 )
+
+
+DONE = "SELECT count(*) FROM turns WHERE user_id = :u AND status = 'done'"
 
 
 class Ai:
@@ -256,12 +259,13 @@ def test_chats_waiting_for_one_account_do_not_hold_up_other_accounts(app, client
             sent = [pool.submit(send, http, "먹었어") for _ in range(waiting)]
             time.sleep(1)
             strangers = send(http, "안녕", headers=cookie_header(stranger.cookies))
-            still_waiting = [chat.done() for chat in sent]
+            still_waiting = [chat.done() for chat in sent].count(False)
         statuses = Counter(chat.result().status_code for chat in sent)
+        wait_until(lambda: rows(DONE, u=client.user_id) == [(waiting,)])
 
     assert strangers.status_code == 200
-    assert still_waiting == [False] * waiting
-    assert statuses == {200: waiting}
+    assert still_waiting == 1
+    assert statuses == {200: 1, 202: waiting - 1}
 
 
 def test_a_chat_that_waited_for_a_lock_keeps_the_answers_it_already_has(app, client, ai, people):

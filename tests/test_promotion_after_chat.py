@@ -180,7 +180,8 @@ def test_two_chats_that_write_the_same_alias_are_both_saved(app, client, fake_em
         wait_until(lambda: rows("SELECT count(*) FROM turns WHERE user_id = :u", u=client.user_id) == [(2,)])
         second_is_waiting.set()
         statuses = [first.result(20).status_code, second.result(20).status_code]
+        wait_until(lambda: rows("SELECT status FROM turns WHERE user_id = :u", u=client.user_id) == [("done",)] * 2)
 
-    assert statuses == [200, 200]
+    assert statuses == [200, 202]
     assert rows("SELECT person_id FROM events ORDER BY person_id") == [(minsu,), (jihun,)]
     assert rows("SELECT count(*) FROM person_aliases WHERE alias = '곰돌이'") == [(1,)]

@@ -12,7 +12,7 @@ from tests.auth_helpers import committed_login
 from tests.chat_client import press, send
 from tests.job_helpers import rows
 from tests.live_server import serve
-from tests.test_chat_turns import Pause, events, messages_of, status_url, turns_of
+from tests.test_chat_turns import Pause, answer_to, events, messages_of, status_url, turns_of
 from tests.test_promotion_after_chat import meal, wait_until
 from tests.test_turn_recovery import LEASE_RAN_OUT, running_worker
 from tests.test_turn_retry import retry
@@ -80,9 +80,10 @@ NOT_ANSWERED = [(None, None, None, None)]
 
 
 def test_a_chip_answer_waiting_in_line_continues_the_question_it_answers(client, ai, people, heard, asked):
-    key = left_behind(client, asked, "민수")
+    key, later = left_behind(client, asked, "민수"), uuid.uuid4()
 
-    send(client, "안녕")
+    send(client, "안녕", later)
+    answer_to(client, later)
 
     answered = client.get(status_url(key)).json()
     assert (answered["turn"]["status"], answered["stored"]["events"]) == ("done", 2)
@@ -106,9 +107,10 @@ def test_a_failed_chip_answer_can_be_retried_after_its_question_went_stale(clien
     def no_embedding(step):
         raise RuntimeError("embedding down")
 
-    key = left_behind(client, asked, "민수")
+    key, later = left_behind(client, asked, "민수"), uuid.uuid4()
     ai.during = no_embedding
-    send(client, "안녕")
+    send(client, "안녕", later)
+    answer_to(client, later)
     failed = client.get(status_url(key)).json()["turn"]
     ai.during = lambda step: None
     rows("UPDATE pending_questions SET created_at = now() - interval '30 hours' WHERE user_id = :u", u=client.user_id)
@@ -253,24 +255,28 @@ def test_sending_a_chip_answer_again_finishes_what_a_dead_server_left_behind(cli
 
     resp = press(client, asked["question_id"], "민수", key)
 
-    assert (resp.status_code, resp.json()["turn"]["status"]) == (200, "done")
+    assert resp.status_code == 202
+    assert answer_to(client, key)["turn"]["status"] == "done"
     assert answers_of(client) == [("done", None, 2, "민수")]
     assert events(people) == 2
 
 
-def test_a_chip_pressed_while_a_message_runs_takes_its_turn_after_it(app, client, ai, people, asked):
+def test_a_chip_pressed_while_a_message_runs_is_told_to_wait_and_takes_its_turn_after_it(
+    app, client, ai, people, asked
+):
+    key = uuid.uuid4()
     pause = Pause(ai)
     app.dependency_overrides[get_proposer] = lambda: FakeProposer(table={"먹었어": [meal("지훈")]})
 
-    with serve(app, client.cookies) as http, ThreadPoolExecutor(2) as pool:
+    with serve(app, client.cookies) as http, ThreadPoolExecutor(1) as pool:
         message = pool.submit(send, http, "먹었어")
         assert pause.reached.wait(10)
-        chip = pool.submit(press, http, asked["question_id"], "민수")
-        wait_until(lambda: len(turns_of(client.user_id)) == 3)
+        chip = press(http, asked["question_id"], "민수", key)
         meanwhile = [status for status, *_ in turns_of(client.user_id)][1:]
         pause.release.set()
-        finished = [message.result(20).json(), chip.result(20).json()]
+        finished = [message.result(20).json(), answer_to(http, key)]
 
+    assert (chip.status_code, chip.headers["Retry-After"]) == (202, "1")
     assert meanwhile == ["running", "queued"]
     assert [answer["turn"]["status"] for answer in finished] == ["done", "done"]
     assert events(people) == 3

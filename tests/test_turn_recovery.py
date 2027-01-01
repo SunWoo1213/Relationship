@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 import app.worker as worker
 from app import turns as turn_pool
@@ -18,7 +19,8 @@ from app.settings import LIMITS
 from tests.chat_client import send
 from tests.fake_openai_server import fake_openai_env
 from tests.job_helpers import rows
-from tests.test_chat_turns import ATE, events, messages_of, status_url, turns_of
+from tests.live_server import serve
+from tests.test_chat_turns import ATE, Pause, answer_to, events, fail_with, messages_of, status_url, turns_of
 from tests.test_promotion_after_chat import meal, propose, wait_until
 from tests.test_request_log import log_text as log_text
 from tests.test_turn_retry import retry
@@ -74,25 +76,27 @@ def running_worker(monkeypatch):
 
 
 @pytest.mark.parametrize("left_behind", [accepted, crashed])
-def test_sending_the_same_key_again_finishes_a_message_a_dead_server_left_behind(client, people, left_behind):
+def test_sending_the_same_key_again_finishes_a_message_a_dead_server_left_behind(client, ai, people, left_behind):
     key = left_behind(client)
+    pause = Pause(ai)
 
     resp = send(client, ATE, key)
+    pause.release.set()
 
-    assert (resp.status_code, resp.json()["turn"]["status"]) == (200, "done")
+    assert (resp.status_code, resp.headers["Retry-After"], resp.json()["reply"]) == (202, "1", None)
+    assert answer_to(client, key)["turn"]["status"] == "done"
     assert events(people) == 1
     assert [role for role, _ in messages_of(client.user_id)] == ["user", "assistant"]
 
 
 def test_a_new_message_is_not_stuck_behind_one_a_dead_server_left_behind(client, people):
     crashed(client)
-    give_up_waiting = threading.Timer(10, rows, ["DELETE FROM turns WHERE user_id = :u"], {"u": client.user_id})
-    give_up_waiting.start()
+    key = uuid.uuid4()
 
-    resp = send(client, "안녕")
-    give_up_waiting.cancel()
+    resp = send(client, "안녕", key)
 
-    assert resp.json()["turn"]["status"] == "done"
+    assert resp.status_code == 202
+    assert answer_to(client, key)["turn"]["status"] == "done"
     assert attempts(client) == [("done", 2), ("done", 1)]
     assert events(people) == 1
 
@@ -131,7 +135,8 @@ def test_the_worker_does_not_touch_messages_of_an_account_that_has_not_agreed(cl
 def test_a_message_that_kills_its_server_every_time_is_given_up_and_can_be_retried(client, people, log_text):
     key = crashed(client, tries=LIMITS.turn_max_tries)
 
-    given_up = send(client, ATE, key).json()
+    send(client, ATE, key)
+    given_up = answer_to(client, key)
     retried = retry(client, key).json()
 
     (turn_id,) = rows("SELECT id FROM turns WHERE user_id = :u", u=client.user_id)[0]
@@ -142,6 +147,43 @@ def test_a_message_that_kills_its_server_every_time_is_given_up_and_can_be_retri
     assert (given_up["turn"]["status"], given_up["turn"]["error"]) == ("failed", "gave_up")
     assert retried["turn"]["status"] == "done"
     assert events(people) == 1
+
+
+def test_a_message_waiting_when_the_server_stops_is_left_for_the_next_server(app, client, ai, people):
+    key, waiting = accepted(client), accepted(client, "안녕")
+    pause = Pause(ai)
+
+    with serve(app, client.cookies) as http:
+        send(http, ATE, key)
+        assert pause.reached.wait(10)
+        threading.Timer(0.5, pause.release.set).start()
+    when_stopped = attempts(client)
+    turn_pool.add_turns(app)
+
+    send(client, "안녕", waiting)
+
+    assert when_stopped == [("done", 1), ("queued", 0)]
+    assert answer_to(client, waiting)["turn"]["status"] == "done"
+
+
+def test_a_run_that_cannot_even_record_its_failure_is_logged(app, client, monkeypatch, log_text):
+    def lose_the_database(*args):
+        raise OperationalError("", {}, Exception())
+
+    monkeypatch.setattr(turns, "fail", lose_the_database)
+    fail_with(app, KeyError())
+
+    resp = send(client, ATE, accepted(client))
+
+    def crashes():
+        lines = [json.loads(line) for line in log_text().splitlines()]
+        return [line for line in lines if line["message"] == "turn_crashed"]
+
+    wait_until(crashes)
+    assert resp.status_code == 202
+    assert [(line["user_id"], line["request_id"]) for line in crashes()] == [
+        (client.user_id, resp.headers["X-Request-ID"])
+    ]
 
 
 def test_a_run_that_was_too_slow_writes_nothing_after_another_run_finished(client, ai, people, log_text):

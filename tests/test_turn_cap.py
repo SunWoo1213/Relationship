@@ -53,6 +53,11 @@ def fill(pool, http, user_id):
     return sent
 
 
+def finished_turns(user_id):
+    wait_until(lambda: open_turns(user_id) == 0)
+    return [status for status, *_ in turns_of(user_id)]
+
+
 def said(resp):
     return resp.status_code, resp.json()
 
@@ -63,17 +68,19 @@ def test_twenty_messages_at_once_let_in_exactly_six_and_the_six_are_never_refuse
     with serve(app, client.cookies) as http, ThreadPoolExecutor(20) as pool:
         with paused(ai):
             sent = {key: pool.submit(send, http, ATE, key) for key in keys}
-            wait_until(lambda: sum(one.done() for one in sent.values()) >= 14)
-            refused = {key for key in keys if sent[key].done()}
+            wait_until(lambda: sum(one.done() for one in sent.values()) == 19)
+            refused = {key for key in keys if sent[key].done() and sent[key].result().status_code == 429}
             accepted = [key for key in keys if key not in refused]
             sent_again = [send(http, ATE, key).status_code for key in accepted]
             unknown = {http.get(status_url(key)).status_code for key in refused}
         answers = [said(sent[key].result(30)) for key in refused]
-        finished = [sent[key].result(30).json()["turn"]["status"] for key in accepted]
+        told = sorted(sent[key].result(30).status_code for key in accepted)
+        finished = finished_turns(client.user_id)
         one_more = send(http, "안녕").json()["turn"]["status"]
 
     assert answers == [TOO_MANY] * 14
     assert (sent_again, unknown) == ([202] * MAX_OPEN, {404})
+    assert told == [200] + [202] * (MAX_OPEN - 1)
     assert (finished, events(people), one_more) == (["done"] * MAX_OPEN, MAX_OPEN, "done")
     assert len(turns_of(client.user_id)) == MAX_OPEN + 1
 
@@ -83,11 +90,10 @@ def test_a_chip_answer_is_refused_the_same_way_and_the_question_stays_open(app, 
 
     with serve(app, client.cookies) as http, ThreadPoolExecutor(MAX_OPEN) as pool:
         with paused(ai):
-            sent = fill(pool, http, client.user_id)
+            fill(pool, http, client.user_id)
             refused = press(http, asked["question_id"], "민수")
             still_open = [question["question_id"] for question in http.get("/questions/pending").json()]
-        for one in sent:
-            one.result(30)
+        finished_turns(client.user_id)
         answered = press(http, asked["question_id"], "민수").json()["turn"]["status"]
 
     assert (said(refused), still_open, answered) == (TOO_MANY, [asked["question_id"]], "done")
@@ -100,14 +106,15 @@ def test_a_waiting_chip_answer_counts_as_one_of_the_six(app, client, ai, people,
 
     with serve(app, client.cookies) as http, ThreadPoolExecutor(MAX_OPEN) as pool:
         with paused(ai):
-            sent = [pool.submit(send, http, ATE) for _ in range(MAX_OPEN - 1)]
+            for _ in range(MAX_OPEN - 1):
+                pool.submit(send, http, ATE)
             wait_until(lambda: open_turns(client.user_id) == MAX_OPEN - 1)
-            sent.append(pool.submit(press, http, asked["question_id"], "민수"))
+            pool.submit(press, http, asked["question_id"], "민수")
             wait_until(lambda: open_turns(client.user_id) == MAX_OPEN)
             refused = send(http, ATE)
-        finished = [one.result(30).json()["turn"]["status"] for one in sent]
+        finished = finished_turns(client.user_id)
 
-    assert (said(refused), finished) == (TOO_MANY, ["done"] * MAX_OPEN)
+    assert (said(refused), finished) == (TOO_MANY, ["done"] * (1 + MAX_OPEN))
 
 
 def test_trying_a_failed_message_again_is_not_counted(app, client, ai, people):
@@ -118,11 +125,12 @@ def test_trying_a_failed_message_again_is_not_counted(app, client, ai, people):
 
     with serve(app, client.cookies) as http, ThreadPoolExecutor(MAX_OPEN + 1) as pool:
         with paused(ai):
-            sent = fill(pool, http, client.user_id)
-            sent.append(pool.submit(retry, http, failed))
-            wait_until(lambda: open_turns(client.user_id) == MAX_OPEN + 1)
-        finished = [one.result(30).json()["turn"]["status"] for one in sent]
+            fill(pool, http, client.user_id)
+            told = retry(http, failed).status_code
+            waiting = open_turns(client.user_id)
+        finished = finished_turns(client.user_id)
 
+    assert (told, waiting) == (202, MAX_OPEN + 1)
     assert finished == ["done"] * (MAX_OPEN + 1)
 
 
@@ -133,9 +141,9 @@ def test_someone_holding_the_account_row_delays_neither_the_count_nor_other_acco
         ThreadPoolExecutor(MAX_OPEN) as pool,
     ):
         with account_held_by_someone_else(client.user_id):
-            sent = fill(pool, http, client.user_id)
+            fill(pool, http, client.user_id)
             refused = send(http, ATE)
             theirs = send(http, "안녕", headers=cookie_header(stranger.cookies)).json()["turn"]["status"]
-        finished = [one.result(30).json()["turn"]["status"] for one in sent]
+        finished = finished_turns(client.user_id)
 
     assert (said(refused), theirs, finished) == (TOO_MANY, "done", ["done"] * MAX_OPEN)

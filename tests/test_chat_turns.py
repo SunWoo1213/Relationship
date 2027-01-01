@@ -50,6 +50,16 @@ def status_url(key):
     return f"/chat/turns/{key}"
 
 
+def answer_to(client, key):
+    def asked():
+        answers.append(client.get(status_url(key)).json())
+        return answers[-1]["turn"]["status"] in ("done", "failed")
+
+    answers = []
+    wait_until(asked)
+    return answers[-1]
+
+
 class Pause:
     def __init__(self, ai, step="embed"):
         self.reached, self.release = threading.Event(), threading.Event()
@@ -135,14 +145,19 @@ def test_the_same_key_sent_while_the_turn_runs_is_told_to_wait(app, client, ai, 
     assert (events(people), ai.steps) == (1, ["embed", "judge"])
 
 
-def test_the_same_key_sent_many_times_at_once_saves_one_event(app, client, ai, people):
+def test_the_same_key_sent_many_times_at_once_is_answered_once_and_saves_one_event(app, client, ai, people):
     key = uuid.uuid4()
+    pause = Pause(ai)
 
     with serve(app, client.cookies) as http, ThreadPoolExecutor(8) as pool:
-        codes = {resp.status_code for resp in pool.map(lambda _: send(http, ATE, key), range(8))}
+        sent = [pool.submit(send, http, ATE, key) for _ in range(8)]
+        assert pause.reached.wait(10)
+        wait_until(lambda: sum(resp.done() for resp in sent) == 7)
+        pause.release.set()
+        codes = sorted(resp.result(20).status_code for resp in sent)
         final = http.get(status_url(key)).json()
 
-    assert codes <= {200, 202}
+    assert codes == [200] + [202] * 7
     assert final["turn"]["status"] == "done"
     assert (events(people), ai.steps) == (1, ["embed", "judge"])
 
@@ -221,22 +236,50 @@ def test_a_failed_turn_keeps_the_words_and_is_not_run_again_by_sending_it_again(
     assert turns_of(client.user_id) == [("failed", code, 1, 1)]
 
 
-def test_two_messages_of_one_account_run_one_after_the_other(app, client, ai, people):
+def test_messages_sent_while_one_runs_are_told_to_wait_and_run_one_after_the_other(app, client, ai, people):
+    later = {uuid.uuid4(): "안녕", uuid.uuid4(): ATE}
     pause = Pause(ai)
 
-    with serve(app, client.cookies) as http, ThreadPoolExecutor(2) as pool:
+    with serve(app, client.cookies) as http, ThreadPoolExecutor(1) as pool:
         first = pool.submit(send, http, ATE)
         assert pause.reached.wait(10)
-        second = pool.submit(send, http, "안녕")
-        wait_until(lambda: len(turns_of(client.user_id)) == 2)
+        told = [send(http, words, key) for key, words in later.items()]
         waiting = [status for status, *_ in turns_of(client.user_id)]
         pause.release.set()
-        answers = [first.result(20), second.result(20)]
+        answers = [first.result(20).json(), *(answer_to(http, key) for key in later)]
         history = http.get("/chat/history").json()
 
-    assert waiting == ["running", "queued"]
-    assert [resp.json()["turn"]["status"] for resp in answers] == ["done", "done"]
-    assert [item["content"] for item in history] == [ATE, answers[0].json()["reply"], "안녕", answers[1].json()["reply"]]
+    assert [(resp.status_code, resp.headers["Retry-After"]) for resp in told] == [(202, "1")] * 2
+    assert [resp.json()["turn"]["status"] for resp in told] == ["queued", "queued"]
+    assert waiting == ["running", "queued", "queued"]
+    assert [answer["turn"]["status"] for answer in answers] == ["done"] * 3
+    assert [item["content"] for item in history if item["role"] == "user"] == [ATE, "안녕", ATE]
+    assert [item["content"] for item in history if item["role"] != "user"] == [answer["reply"] for answer in answers]
+    assert rows("SELECT bool_and(t.finished_at <= n.finished_at) FROM turns t JOIN turns n ON n.id > t.id"
+                " WHERE t.user_id = :u AND n.user_id = :u", u=client.user_id) == [(True,)]
+    assert ai.steps == ["embed", "judge"] * 2
+
+
+def test_a_message_that_waited_its_turn_is_logged_apart_from_the_request_before_it(
+    app, client, ai, people, log_text
+):
+    key = uuid.uuid4()
+    pause = Pause(ai)
+
+    with serve(app, client.cookies) as http, ThreadPoolExecutor(1) as pool:
+        first = pool.submit(send, http, ATE)
+        assert pause.reached.wait(10)
+        send(http, ATE, key)
+        pause.release.set()
+        answer_to(http, key)
+        request_id = first.result(20).headers["X-Request-ID"]
+
+    lines = [json.loads(line) for line in log_text().splitlines()]
+    calls = [line for line in lines if line["message"] == "ai_call"]
+    assert [line["step"] for line in calls] == ["propose", "embed", "judge"] * 2
+    assert {line["user_id"] for line in calls} == {client.user_id}
+    assert {line["request_id"] for line in calls[:3]} == {request_id}
+    assert len({line["request_id"] for line in calls[3:]} - {request_id}) == 1
 
 
 def test_other_accounts_do_not_wait_for_a_running_turn(app, client, ai, people):

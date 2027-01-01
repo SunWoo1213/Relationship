@@ -18,7 +18,7 @@ from tests.auth_helpers import committed_login
 from tests.chat_client import send
 from tests.job_helpers import rows
 from tests.live_server import serve
-from tests.test_chat_turns import ATE, Pause, events, fail_with, messages_of, status_url, turns_of
+from tests.test_chat_turns import ATE, Pause, answer_to, events, fail_with, messages_of, status_url, turns_of
 from tests.test_promotion_after_chat import meal, propose, wait_until
 from tests.test_turns import ai as ai
 from tests.test_turns import app as app
@@ -88,6 +88,21 @@ def test_many_retries_at_once_run_the_message_once(app, client, ai, people, fail
     assert {r.json()["turn"]["status"] for r in meanwhile} <= {"queued", "running"}
     assert codes == [200] + [202] * 5
     assert (events(people), ai.steps) == (1, ["embed", "judge"])
+
+
+def test_a_retry_while_another_message_runs_is_told_to_wait_and_runs_next(app, client, ai, people, failed):
+    pause = Pause(ai)
+
+    with serve(app, client.cookies) as http, ThreadPoolExecutor(1) as pool:
+        running = pool.submit(send, http, ATE)
+        assert pause.reached.wait(10)
+        told = retry(http, failed)
+        pause.release.set()
+        answered = answer_to(http, failed)
+        running.result(20)
+
+    assert (told.status_code, told.headers["Retry-After"], told.json()["turn"]["status"]) == (202, "1", "queued")
+    assert (answered["turn"]["status"], answered["stored"]["events"]) == ("done", 1)
 
 
 def test_a_message_that_failed_more_than_a_day_ago_is_not_run_again(client, people, failed):

@@ -66,14 +66,13 @@ def test_waiting_for_running_turns_ends_when_they_end_or_when_time_is_up(monkeyp
 
     async def stop():
         pool = TurnPool()
-        sent = [asyncio.create_task(pool.run(None, lambda seated, end=end: end.wait(10))) for end in (quick, stuck)]
-        await asyncio.sleep(0.05)
+        sent = [pool.start(None, lambda seated, end=end: not end.wait(10)) for end in (quick, stuck)]
         started = time.monotonic()
         quick.set()
         in_time = await pool.wait_for_running_turns()
         waited = time.monotonic() - started
         stuck.set()
-        await asyncio.gather(*sent)
+        await asyncio.gather(*map(asyncio.wrap_future, sent))
         return in_time, waited, await pool.wait_for_running_turns()
 
     in_time, waited, nothing_left = asyncio.run(stop())
