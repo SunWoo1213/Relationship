@@ -28,6 +28,10 @@ DB 접속을 확인하는 것은 아니다(접속 확인은 여전히 `GET /heal
 여기서 잡지 않는다 -- **앱 시작 자체가 실패한다**(원칙8 "조용히 꺼진
 채로 넘어가지 않는다", 02-plan-verify 위임 지시).
 
+앱이 꺼질 때는 도는 대화 턴이 끝나기를 `LIMITS.turn_shutdown_seconds` 까지 기다린다.
+그 앞에 uvicorn 이 열린 요청을 `--timeout-graceful-shutdown`(docker/entrypoint.sh) 까지 기다린다.
+둘을 더한 것이 compose 의 `backend.stop_grace_period` 보다 짧아야 한다.
+
 ## MCP 읽기 서버 (P9b-auth U12, CR-008 · D19)
 
 `MCP_ENABLED`(`mcp_enabled()`)가 켜졌을 때만 `_register_mcp()` 가 정확 경로 `/mcp` 라우트를 더하고
@@ -231,14 +235,6 @@ def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONRespon
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """스위치(`BRIEFING_SCHEDULER_ENABLED`)가 켜졌을 때만 1분 주기 브리핑
-    작업(P6-briefing U7)을 띄운다. 모듈 docstring "주기 작업 lifespan"
-    절 참고 -- 꺼져 있으면(기본값) 아무것도 하지 않아 엔진 생성·DB 접속이
-    없는 리스크 A 를 그대로 유지한다. `briefing_scheduler_enabled()` 가
-    `InvalidValue` 를 던지면 여기서 잡지 않고 그대로 올려 앱 시작을
-    실패시킨다(원칙8)."""
-    # (P9b-auth U12, CR-008) MCP 세션 관리자가 있으면(`MCP_ENABLED` 켬) 먼저 열고 브리핑 작업을
-    # 그 안에서 시작한다 -- 종료는 역순(작업 취소 -> 세션 관리자 닫기). 없으면 지금과 완전히 같다.
     manager = getattr(app.state, "mcp_session_manager", None)
     async with contextlib.AsyncExitStack() as stack:
         if manager is not None:
@@ -253,6 +249,8 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            if not await app.state.turns.wait_for_running_turns():
+                logger.warning("turns_cut_off")
 
 
 def create_app() -> FastAPI:

@@ -41,6 +41,7 @@ services:
       target: backend
     image: relationship-backend:${GIT_SHA:-local}
     restart: unless-stopped
+    stop_grace_period: 90s
     # 서버 .env 의 앱 설정(LLM 키·VAPID·스케줄러 스위치 등). 아래 environment 가 같은 이름을 덮어쓴다.
     env_file:
       - ${APP_ENV_FILE:-.env}

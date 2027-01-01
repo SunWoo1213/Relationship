@@ -265,6 +265,7 @@ class ServiceLimits(NamedTuple):
     turn_orphan_seconds: int = 5
     turn_poll_seconds: float = 0.5
     turn_retry_window_hours: int = 24
+    turn_shutdown_seconds: float = 60.0
     admission_wait_seconds: float = 30.0
     retry_after_seconds: int = 5
 

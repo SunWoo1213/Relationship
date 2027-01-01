@@ -12,4 +12,4 @@ if [ "$#" -gt 0 ]; then
 fi
 
 python -m alembic upgrade head
-exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --log-config app/log_config.json
+exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --timeout-graceful-shutdown 25 --log-config app/log_config.json

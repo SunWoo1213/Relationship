@@ -5,9 +5,9 @@ import contextvars
 import threading
 import time
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
-from typing import TypeVar
+from typing import Any, TypeVar
 from weakref import WeakValueDictionary
 
 from fastapi import FastAPI
@@ -28,6 +28,7 @@ class TurnPool:
         self._slots = asyncio.Semaphore(LIMITS.turn_threads)
         self._threads = ThreadPoolExecutor(LIMITS.turn_threads, "turn")
         self._seats = threading.Semaphore(LIMITS.turn_connections)
+        self._running: set[Future[Any]] = set()
         self._accounts: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
     def account(self, user_id: str) -> asyncio.Lock:
@@ -48,7 +49,17 @@ class TurnPool:
                 yield session
 
         context = contextvars.copy_context()
-        return await asyncio.wrap_future(self._threads.submit(context.run, work, seated))
+        running = self._threads.submit(context.run, work, seated)
+        self._running.add(running)
+        running.add_done_callback(self._running.discard)
+        return await asyncio.wrap_future(running)
+
+    async def wait_for_running_turns(self) -> bool:
+        running = [asyncio.wrap_future(future) for future in list(self._running)]
+        if not running:
+            return True
+        _, unfinished = await asyncio.wait(running, timeout=LIMITS.turn_shutdown_seconds)
+        return not unfinished
 
 
 def replay_turn(
