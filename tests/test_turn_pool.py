@@ -58,3 +58,25 @@ def test_a_turn_that_finds_every_thread_taken_is_told_the_server_is_busy(monkeyp
         await pool.run(None, lambda seated: None)
 
     asyncio.run(crowd())
+
+
+def test_waiting_for_running_turns_ends_when_they_end_or_when_time_is_up(monkeypatch):
+    monkeypatch.setattr(turns, "LIMITS", LIMITS._replace(turn_shutdown_seconds=0.3))
+    quick, stuck = threading.Event(), threading.Event()
+
+    async def stop():
+        pool = TurnPool()
+        sent = [asyncio.create_task(pool.run(None, lambda seated, end=end: end.wait(10))) for end in (quick, stuck)]
+        await asyncio.sleep(0.05)
+        started = time.monotonic()
+        quick.set()
+        in_time = await pool.wait_for_running_turns()
+        waited = time.monotonic() - started
+        stuck.set()
+        await asyncio.gather(*sent)
+        return in_time, waited, await pool.wait_for_running_turns()
+
+    in_time, waited, nothing_left = asyncio.run(stop())
+
+    assert (in_time, nothing_left) == (False, True)
+    assert 0.3 <= waited < 2

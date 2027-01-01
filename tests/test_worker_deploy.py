@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from app.jobs.store import LEASE_SECONDS
+from app.settings import LIMITS
 from tests.test_deploy_files import COMPOSE, ENTRYPOINT, ROOT, _read, _service_blocks
 
 
@@ -67,3 +68,10 @@ def test_compose_runs_the_worker_from_the_same_image_after_the_backend_is_health
 def test_compose_gives_the_worker_time_to_finish_an_ai_call():
     grace = _setting(_service_blocks(_read(COMPOSE))["worker"], "stop_grace_period")
     assert int(grace.removesuffix("s")) >= LEASE_SECONDS
+
+
+def test_compose_gives_the_backend_time_to_answer_open_requests_and_then_finish_running_turns():
+    grace = _setting(_service_blocks(_read(COMPOSE))["backend"], "stop_grace_period")
+    answering = re.search(r"--timeout-graceful-shutdown (\d+)", _read(ENTRYPOINT))
+    assert answering and grace
+    assert int(answering.group(1)) + LIMITS.turn_shutdown_seconds < int(grace.removesuffix("s"))
