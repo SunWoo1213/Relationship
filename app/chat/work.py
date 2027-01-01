@@ -17,6 +17,7 @@ from app.embedding import EmbedderCallable, EmbeddingProvider
 from app.er import Judge
 from app.er.types import JudgeUnavailable
 from app.jobs.store import lock_account
+from app.observability import note_user
 from app.outside import Answers, Sessions, TooManyAsks
 from app.outside_ai import TURN_FAILURES, OutsideAi
 from app.settings import LIMITS
@@ -135,5 +136,11 @@ def run_next(user_id: str, sessions: Sessions, providers: Providers) -> bool:
     turn = _claim(user_id, sessions)
     if turn is None:
         return False
+    note_user(user_id)
     run(turn, sessions, providers)
     return True
+
+
+def someone_waits(user_id: str, sessions: Sessions) -> bool:
+    with sessions() as session:
+        return turns.someone_waits(session, user_id)

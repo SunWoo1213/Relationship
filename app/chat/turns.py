@@ -86,7 +86,7 @@ def accept(session: Session, user_id: str, key: UUID, utterance: str, received_a
     turn_id = _insert(session, user_id, key, received_at)
     if turn_id is not None:
         append(session, user_id, "user", utterance, turn_id=turn_id)
-        return True
+        return _count_open(session, user_id) == 1
     if _already_sent(session, user_id, key) != (None, utterance):
         raise KeyReused
     return False
@@ -103,7 +103,7 @@ def accept_answer(
         ctx = ToolContext(session, question.session_id, user_id, received_at=received_at)
         answer_question(ctx, question_id, answer)
         append(session, user_id, "user", answer, question_id=question_id, turn_id=turn_id)
-        return True
+        return _count_open(session, user_id) == 1
     sent = _already_sent(session, user_id, key)
     if sent is None:
         raise QuestionNotAnswerable("already_answered")
@@ -135,10 +135,17 @@ def retry(session: Session, user_id: str, key: UUID, now: datetime) -> bool:
         return False
     if now > until:
         raise RetryExpired
+    is_next = _count_open(session, user_id) == 0
     turn.status, turn.tries = "queued", 0
     turn.error_code = turn.finished_at = None
     turn.queued_at = func.clock_timestamp()
-    return True
+    return is_next
+
+
+def someone_waits(session: Session, user_id: str) -> bool:
+    return session.execute(
+        text("SELECT EXISTS (SELECT 1 FROM turns WHERE user_id = :u AND status = 'queued')"), {"u": user_id}
+    ).scalar_one()
 
 
 def claim(session: Session, user_id: str) -> ClaimedTurn | None:

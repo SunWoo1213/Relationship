@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import logging
 import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
-from typing import Any, TypeVar
-from weakref import WeakValueDictionary
+from contextlib import contextmanager, suppress
+from typing import TypeVar
 
 from fastapi import FastAPI
 from psycopg.errors import LockNotAvailable
@@ -17,10 +17,13 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.admission import slot
+from app.observability import job_scope
 from app.outside import Answers, Sessions, replay
 from app.settings import LIMITS
 
 T = TypeVar("T")
+
+logger = logging.getLogger(__name__)
 
 
 class TurnPool:
@@ -28,38 +31,43 @@ class TurnPool:
         self._slots = asyncio.Semaphore(LIMITS.turn_threads)
         self._threads = ThreadPoolExecutor(LIMITS.turn_threads, "turn")
         self._seats = threading.Semaphore(LIMITS.turn_connections)
-        self._running: set[Future[Any]] = set()
-        self._accounts: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        self._running: set[Future[None]] = set()
+        self._closing = False
 
-    def account(self, user_id: str) -> asyncio.Lock:
-        return self._accounts.setdefault(user_id, asyncio.Lock())
-
-    async def run(self, sessions: Sessions, work: Callable[[Sessions], T]) -> T:
-        async with slot(self._slots):
-            return await self._run(sessions, work)
-
-    async def run_accepted(self, sessions: Sessions, work: Callable[[Sessions], T]) -> T:
-        async with self._slots:
-            return await self._run(sessions, work)
-
-    async def _run(self, sessions: Sessions, work: Callable[[Sessions], T]) -> T:
+    def _seated(self, sessions: Sessions) -> Sessions:
         @contextmanager
         def seated() -> Iterator[Session]:
             with self._seats, sessions() as session:
                 yield session
 
+        return seated
+
+    async def run(self, sessions: Sessions, work: Callable[[Sessions], T]) -> T:
         context = contextvars.copy_context()
-        running = self._threads.submit(context.run, work, seated)
+        async with slot(self._slots):
+            return await asyncio.wrap_future(self._threads.submit(context.run, work, self._seated(sessions)))
+
+    def start(self, sessions: Sessions, run_next: Callable[[Sessions], bool]) -> Future[None]:
+        def run_one() -> None:
+            try:
+                if not self._closing and run_next(self._seated(sessions)):
+                    with job_scope():
+                        self.start(sessions, run_next)
+            except Exception:
+                logger.exception("turn_crashed")
+
+        running = self._threads.submit(contextvars.copy_context().run, run_one)
         self._running.add(running)
         running.add_done_callback(self._running.discard)
-        return await asyncio.wrap_future(running)
+        return running
 
     async def wait_for_running_turns(self) -> bool:
-        running = [asyncio.wrap_future(future) for future in list(self._running)]
-        if not running:
-            return True
-        _, unfinished = await asyncio.wait(running, timeout=LIMITS.turn_shutdown_seconds)
-        return not unfinished
+        self._closing = True
+        with suppress(TimeoutError):
+            async with asyncio.timeout(LIMITS.turn_shutdown_seconds):
+                while self._running:
+                    await asyncio.wait([asyncio.wrap_future(future) for future in list(self._running)])
+        return not self._running
 
 
 def replay_turn(

@@ -107,21 +107,19 @@ async def _answer(
         with seated() as session:
             return _look(session, user_id, key)
 
-    def run_next_and_look(seated: Sessions) -> tuple[bool, ChatOut]:
-        return work.run_next(user_id, seated, providers), look(seated)
+    def run_next(seated: Sessions) -> bool:
+        return work.run_next(user_id, seated, providers) and work.someone_waits(user_id, seated)
 
-    account = pool.account(user_id)
-    if not wait:
-        shown = await pool.run_accepted(sessions, look)
-        if not _is_open(shown) or account.locked():
-            return shown
-    async with account:
-        while True:
-            ran, shown = await pool.run_accepted(sessions, run_next_and_look)
-            if not wait or not _is_open(shown):
-                return shown
-            if not ran:
-                await asyncio.sleep(LIMITS.turn_poll_seconds)
+    shown = await pool.run(sessions, look)
+    while _is_open(shown):
+        running = pool.start(sessions, run_next)
+        if not wait:
+            break
+        await asyncio.wait([asyncio.wrap_future(running)])
+        shown = await pool.run(sessions, look)
+        if _is_open(shown):
+            await asyncio.sleep(LIMITS.turn_poll_seconds)
+    return shown
 
 
 def _tell_when_to_look_again(response: Response, shown: ChatOut, status_code: int) -> ChatOut:
@@ -145,12 +143,12 @@ async def _accept_and_answer(
             return accept(session)
 
     try:
-        is_new = await pool.run(sessions, accept_seated)
+        is_next = await pool.run(sessions, accept_seated)
     except turns.KeyReused:
         raise HTTPException(422, {"code": "idempotency_key_reused"}) from None
     except turns.TooManyWaiting:
         raise HTTPException(429, {"code": "too_many_waiting"}) from None
-    shown = await _answer(pool, sessions, providers, user_id, key, wait=is_new)
+    shown = await _answer(pool, sessions, providers, user_id, key, wait=is_next)
     return _tell_when_to_look_again(response, shown, 202)
 
 
@@ -214,10 +212,10 @@ async def retry_turn(
             return turns.retry(session, user.id, key, received_at)
 
     try:
-        is_queued = await pool.run(sessions, requeue)
+        is_next = await pool.run(sessions, requeue)
     except turns.RetryExpired:
         raise HTTPException(409, {"code": "retry_expired"}) from None
-    shown = await _answer(pool, sessions, providers, user.id, key, wait=is_queued)
+    shown = await _answer(pool, sessions, providers, user.id, key, wait=is_next)
     return _tell_when_to_look_again(response, shown, 202)
 
 
