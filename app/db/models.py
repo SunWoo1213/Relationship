@@ -46,6 +46,8 @@ S3.2 의 `{question_id, status:"pending"}` 은 `answered_at IS NULL` 에서
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
@@ -57,6 +59,7 @@ from sqlalchemy import (
     Index,
     Integer,
     PrimaryKeyConstraint,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -208,6 +211,7 @@ class Event(Base):
         ),
         CheckConstraint(_SENSITIVE_CATEGORY_CHECK, name="sensitive_category_valid"),
         Index("ix_events_person_id_occurred_at", "person_id", "occurred_at"),
+        Index("ix_events_person_id_unpromoted", "person_id", postgresql_where=text("promoted_at IS NULL")),
     )
 
     id: Mapped[int] = _pk()
@@ -225,6 +229,7 @@ class Event(Base):
     # FK 는 두지 않는다(P9b 결정 O — 질문 행이 지워져도 사건은 남는다).
     sensitive_category: Mapped[str | None] = mapped_column(String, nullable=True)
     consent_question_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    promoted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Schedule(Base):
@@ -405,3 +410,42 @@ class ChatMessage(Base):
     created_at: Mapped[object] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+    __table_args__ = (
+        CheckConstraint("kind IN ('promote')", name="kind_valid"),
+        CheckConstraint("status IN ('queued', 'running', 'done', 'dead')", name="status_valid"),
+        CheckConstraint("(status = 'running') = (lease_until IS NOT NULL)", name="running_has_lease"),
+        CheckConstraint("(status IN ('done', 'dead')) = (finished_at IS NOT NULL)", name="finished_has_time"),
+        CheckConstraint("status <> 'dead' OR last_error IS NOT NULL", name="dead_has_error"),
+        Index("ix_jobs_person_id", "person_id"),
+        Index("ix_jobs_queued", "run_at", "id", postgresql_where=text("status = 'queued'")),
+        Index("uq_jobs_promote_queued", "person_id", unique=True, postgresql_where=text("status = 'queued'")),
+        Index("uq_jobs_promote_running", "person_id", unique=True, postgresql_where=text("status = 'running'")),
+    )
+
+    id: Mapped[int] = _pk()
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    person_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("persons.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="queued")
+    run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ai_calls: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class WorkerHeartbeat(Base):
+    __tablename__ = "worker_heartbeat"
+    __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False, server_default="1")
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

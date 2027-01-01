@@ -87,21 +87,16 @@ def model_unique_constraint_expectations() -> set[tuple[str, str]]:
     return names
 
 
-def model_index_expectations() -> tuple[set[str], str | None]:
-    """모델(`Base.metadata`)에 정의된 인덱스 이름 집합과, 그중 부분 인덱스 이름 하나를 반환한다.
-
-    DB 없이도 계산 가능 -- 테스트가 이 함수만 호출해 인덱스 총수·부분 인덱스
-    존재를 검증한다.
-    """
+def model_index_expectations() -> tuple[set[str], dict[str, str]]:
     names: set[str] = set()
-    partial_name: str | None = None
+    partial: dict[str, str] = {}
     for table in Base.metadata.tables.values():
         for ix in table.indexes:
             names.add(ix.name)
             where = ix.dialect_options.get("postgresql", {}).get("where")
             if where is not None:
-                partial_name = ix.name
-    return names, partial_name
+                partial[ix.name] = str(where)
+    return names, partial
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -234,11 +229,11 @@ def _check_foreign_keys(cur, results: list[CheckResult]) -> None:
     )
     rows = cur.fetchall()
     bad = [r for r in rows if r[2] != "c"]
-    ok = len(rows) == 9 and not bad
+    ok = len(rows) == 10 and not bad
     detail = "; ".join(f"{t}.{n}={d}" for t, n, d in rows)
     _emit(
         results,
-        "9 foreign keys all confdeltype='c' (ON DELETE CASCADE)",
+        "10 foreign keys all confdeltype='c' (ON DELETE CASCADE)",
         "PASS" if ok else "FAIL",
         f"count={len(rows)} {detail}",
     )
@@ -266,7 +261,7 @@ def _check_unique_constraints(cur, results: list[CheckResult]) -> None:
 
 
 def _check_indexes(cur, results: list[CheckResult]) -> None:
-    expected_names, partial_name = model_index_expectations()
+    expected_names, partial = model_index_expectations()
 
     cur.execute(
         "SELECT indexname, indexdef FROM pg_indexes "
@@ -291,14 +286,14 @@ def _check_indexes(cur, results: list[CheckResult]) -> None:
         f"count={len(rows)}",
     )
 
-    if partial_name:
-        defn = next((d for n, d in rows if n == partial_name), None)
-        ok_partial = defn is not None and "answered_at IS NULL" in defn
+    definitions = dict(rows)
+    for name, where in sorted(partial.items()):
+        defn = definitions.get(name, "")
         _emit(
             results,
-            f"partial index {partial_name} has WHERE answered_at IS NULL",
-            "PASS" if ok_partial else "FAIL",
-            str(defn),
+            f"partial index {name} has WHERE {where}",
+            "PASS" if f"WHERE ({where})" in defn.replace("::text", "") else "FAIL",
+            defn or "(missing)",
         )
 
 

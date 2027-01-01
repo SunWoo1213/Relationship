@@ -21,7 +21,7 @@ from app.db.base import Base  # noqa: E402
 def test_expected_tables_matches_base_metadata_exactly():
     """`EXPECTED_TABLES` 는 하드코딩이 아니라 `Base.metadata.tables` 에서 그대로 가져온 것이다."""
     assert set(sc.EXPECTED_TABLES) == set(Base.metadata.tables.keys())
-    assert len(sc.EXPECTED_TABLES) == 13  # 0005 보충(CR-008) -- mcp_tokens 추가
+    assert len(sc.EXPECTED_TABLES) == 15
 
 
 def test_expected_tables_excludes_person_embeddings_and_relation_tables():
@@ -53,11 +53,17 @@ def test_missing_values_helper_finds_absent_entries():
     assert sc._missing_values(sc.m.EVENT_TYPES, complete_haystack) == []
 
 
-def test_model_index_expectations_returns_thirteen_names_and_the_partial_index():
-    names, partial_name = sc.model_index_expectations()
-    assert len(names) == 13
-    assert partial_name == "ix_pending_questions_session_id_unanswered"
-    assert partial_name in names
+def test_model_index_expectations_returns_every_name_and_each_partial_condition():
+    names, partial = sc.model_index_expectations()
+    assert len(names) == 18
+    assert partial == {
+        "ix_pending_questions_session_id_unanswered": "answered_at IS NULL",
+        "ix_events_person_id_unpromoted": "promoted_at IS NULL",
+        "ix_jobs_queued": "status = 'queued'",
+        "uq_jobs_promote_queued": "status = 'queued'",
+        "uq_jobs_promote_running": "status = 'running'",
+    }
+    assert set(partial) <= names
 
 
 def test_model_unique_constraint_expectations_returns_fix_020_three_plus_0003_two_plus_0004_one_plus_0005_two():

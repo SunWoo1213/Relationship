@@ -53,6 +53,7 @@ S3_1_TABLE_COLUMNS = {
         "created_at",
         "sensitive_category",  # 0006 보충(CR-009)
         "consent_question_id",  # 0006 보충(CR-009)
+        "promoted_at",
     },
     # 0006 보충(CR-009): schedules.sensitive_category.
     "schedules": {"id", "person_id", "title", "scheduled_at", "briefed_at", "sensitive_category"},
@@ -95,6 +96,20 @@ S3_1_TABLE_COLUMNS = {
     "chat_messages": {"id", "user_id", "role", "content", "question_id", "created_at"},
     # 0005 보충(CR-008): MCP 개인 접근 토큰.
     "mcp_tokens": {"id", "user_id", "token_hash", "created_at", "expires_at", "last_used_at"},
+    "jobs": {
+        "id",
+        "kind",
+        "person_id",
+        "status",
+        "run_at",
+        "attempt",
+        "lease_until",
+        "ai_calls",
+        "last_error",
+        "created_at",
+        "finished_at",
+    },
+    "worker_heartbeat": {"id", "seen_at"},
 }
 
 NULLABLE_COLUMNS = {
@@ -110,6 +125,10 @@ NULLABLE_COLUMNS = {
     "consent_question_id",
     "privacy_notice_version",
     "privacy_notice_accepted_at",
+    "promoted_at",
+    "lease_until",
+    "last_error",
+    "finished_at",
 }
 
 JSONB_COLUMNS = {
@@ -134,6 +153,12 @@ TIMESTAMP_COLUMNS = {
     ("push_subscriptions", "created_at"),
     ("agent_traces", "created_at"),
     ("users", "privacy_notice_accepted_at"),  # 0006 보충(CR-009)
+    ("events", "promoted_at"),
+    ("jobs", "run_at"),
+    ("jobs", "lease_until"),
+    ("jobs", "created_at"),
+    ("jobs", "finished_at"),
+    ("worker_heartbeat", "seen_at"),
 }
 
 # FK: (table, column, referred_table, referred_column)
@@ -148,6 +173,7 @@ EXPECTED_FKS = {
     ("auth_sessions", "user_id", "users", "id"),
     ("chat_messages", "user_id", "users", "id"),
     ("mcp_tokens", "user_id", "users", "id"),  # 0005 보충(CR-008)
+    ("jobs", "person_id", "persons", "id"),
 }
 
 
@@ -156,10 +182,9 @@ def _table(name: str):
 
 
 def test_table_name_set_matches_s3_1_exactly_and_person_embeddings_absent():
-    """13개 테이블 이름이 S3.1(+0003·0005 보충)과 정확히 같고 person_embeddings 는 없다(D5 R9)."""
     names = set(Base.metadata.tables.keys())
     assert names == set(S3_1_TABLE_COLUMNS.keys())
-    assert len(names) == 13
+    assert len(names) == 15
     assert "person_embeddings" not in names
 
 
@@ -173,15 +198,11 @@ def test_each_table_column_set_matches_s3_1_exactly():
         )
 
 
-def test_total_column_count_equals_85_verified_by_literal_transcription_of_s3_1():
-    """S3.1 컬럼을 테이블별로 세어 합산하면 85개다. 원본 56 + 0003 보충 16
-    (users 4 + auth_sessions 5 + chat_messages 6 + pending_questions.user_id 1)
-    + 0004 보충 1(users.nickname) + 0005 보충 6(mcp_tokens)
-    + 0006 보충 6(events 2 + person_facts 1 + schedules 1 + users 2)."""
+def test_total_column_count_equals_99_verified_by_literal_transcription_of_s3_1():
     total = sum(len(cols) for cols in S3_1_TABLE_COLUMNS.values())
     actual_total = sum(len(t.columns) for t in Base.metadata.tables.values())
-    assert total == 85
-    assert actual_total == 85
+    assert total == 99
+    assert actual_total == 99
 
 
 def _check_constraints(table_name: str) -> list[CheckConstraint]:
@@ -244,15 +265,14 @@ def test_exactly_eight_check_constraints_exist_total():
     assert total == 8
 
 
-def test_all_nine_foreign_keys_have_ondelete_cascade():
-    """FK 9개 모두 ondelete='CASCADE' 이고 기대한 (table, col, ref_table, ref_col) 집합과 같다."""
+def test_all_ten_foreign_keys_have_ondelete_cascade():
     found = set()
     for table in Base.metadata.tables.values():
         for fk in table.foreign_keys:
             assert fk.ondelete == "CASCADE", f"{table.name}.{fk.parent.name} ondelete={fk.ondelete}"
             found.add((table.name, fk.parent.name, fk.column.table.name, fk.column.name))
     assert found == EXPECTED_FKS
-    assert len(found) == 9
+    assert len(found) == 10
 
 
 def test_fact_sources_has_composite_primary_key_and_no_surrogate_id_column():
@@ -272,12 +292,7 @@ def test_person_aliases_embedding_is_nullable_vector_of_dimension_1536():
     assert column.nullable is True
 
 
-def test_nullable_columns_are_exactly_the_eleven_deferred_fields():
-    """nullable 컬럼 이름이 정확히 {embedding, confirmed_at, briefed_at, answer, answered_at,
-    question_id, last_used_at, sensitive_category, consent_question_id, privacy_notice_version,
-    privacy_notice_accepted_at} 11개뿐이다(F-08e812 + 0003 보충 `chat_messages.question_id`
-    + 0005 보충 `mcp_tokens.last_used_at` + 0006 보충 4개 이름 -- `sensitive_category` 는 세 표에 있어도
-    이름 집합이라 한 번)."""
+def test_nullable_columns_are_exactly_the_deferred_fields():
     nullable_found = set()
     for table in Base.metadata.tables.values():
         for column in table.columns:
@@ -329,7 +344,7 @@ EXPECTED_INDEXES = {
         ("ix_person_aliases_person_id", None),
         ("ix_person_aliases_alias", None),
     ],
-    "events": [("ix_events_person_id_occurred_at", None)],
+    "events": [("ix_events_person_id_occurred_at", None), ("ix_events_person_id_unpromoted", "partial")],
     "schedules": [("ix_schedules_scheduled_at", None)],
     "pending_questions": [
         ("ix_pending_questions_session_id_created_at", None),
@@ -341,11 +356,16 @@ EXPECTED_INDEXES = {
     "person_facts": [("ix_person_facts_person_id_key", None)],
     "fact_sources": [("ix_fact_sources_event_id", None)],
     "agent_traces": [("ix_agent_traces_session_id_created_at", None)],
+    "jobs": [
+        ("ix_jobs_person_id", None),
+        ("ix_jobs_queued", "partial"),
+        ("uq_jobs_promote_queued", "partial"),
+        ("uq_jobs_promote_running", "partial"),
+    ],
 }
 
 
 def test_all_expected_indexes_exist_with_partial_index_having_postgresql_where():
-    """계획의 인덱스 목록(부분 인덱스 포함) 13개(원본 10 + 0003 보충 3)가 각 테이블에 존재한다."""
     total = 0
     for table_name, expected in EXPECTED_INDEXES.items():
         table = _table(table_name)
@@ -356,7 +376,7 @@ def test_all_expected_indexes_exist_with_partial_index_having_postgresql_where()
             if kind == "partial":
                 where_clause = index_by_name[index_name].dialect_options["postgresql"]["where"]
                 assert where_clause is not None
-    assert total == 13
+    assert total == 18
 
 
 def test_ddl_compiles_with_vector_1536_and_on_delete_cascade_in_postgresql_dialect():

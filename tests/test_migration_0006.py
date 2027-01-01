@@ -6,7 +6,7 @@
 `DROP DATABASE` 0).
 
 모듈 fixture: `downgrade base` -> `upgrade 0005` -> 0005 에서 `kind='sensitive'` 삽입이 CHECK 위반임을 확인 ->
-원시 SQL 로 0005 상태의 기존 행 -> 구조 목록·행 스냅샷 -> `upgrade head`. 마지막에 head 로 돌려 두므로 이 DB 를
+원시 SQL 로 0005 상태의 기존 행 -> 구조 목록·행 스냅샷 -> `upgrade 0006`. 마지막에 head 로 돌려 두므로 이 DB 를
 다음 시험이 이어 쓸 수 있다. **민감 행을 넣는 시험은 끝에 그 행을 지운다**(남기면 다음 시험의 `downgrade base` 가
 0006 가드에 막힌다).
 
@@ -212,7 +212,7 @@ def mig(db_engine: Engine) -> Iterator[dict[str, Any]]:
             "new_columns": {k: _column_info(engine, *k) for k in NEW_COLUMNS},
             "users_columns": _columns(engine, "users"),
         }
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "0006")
     try:
         yield {
             "engine": engine,
@@ -222,16 +222,15 @@ def mig(db_engine: Engine) -> Iterator[dict[str, Any]]:
             "sensitive_at_0005": sensitive_at_0005,
         }
     finally:
+        with _in_mig_env(overrides):
+            command.upgrade(cfg, "head")
         engine.dispose()
 
 
-# ① head == 0006 · down_revision == 0005 · DB 버전 0006
-def test_head_is_0006_and_db_is_at_0006(mig):
+# ① down_revision == 0005 · DB 버전 0006
+def test_0006_follows_0005_and_db_is_at_0006(mig):
     with _in_mig_env(mig["env"]):
-        script = ScriptDirectory.from_config(mig["cfg"])
-        head = script.get_current_head()
-        down = script.get_revision("0006").down_revision
-    assert head == "0006"
+        down = ScriptDirectory.from_config(mig["cfg"]).get_revision("0006").down_revision
     assert down == "0005"
     assert _version(mig["engine"]) == "0006"
 
@@ -398,12 +397,6 @@ def test_no_table_index_unique_or_fk_is_added(mig):
     assert _structure(mig["engine"]) == mig["before"]["structure"]
 
 
-# ⑧ alembic check -- 모델과 DB 가 같다
-def test_alembic_check_reports_no_new_operations(mig):
-    with _in_mig_env(mig["env"]):
-        command.check(mig["cfg"])  # 차이가 있으면 CommandError
-
-
 # ⑨ 빈 상태(민감 행 없음)에서 downgrade -1 -> upgrade head 왕복
 def test_downgrade_when_no_sensitive_rows_removes_columns_and_restores_three_kinds(mig):
     engine = mig["engine"]
@@ -423,7 +416,7 @@ def test_downgrade_when_no_sensitive_rows_removes_columns_and_restores_three_kin
             )
             assert err.orig.diag.constraint_name == KIND_CHECK
         finally:
-            command.upgrade(mig["cfg"], "head")
+            command.upgrade(mig["cfg"], "0006")
     assert _version(engine) == "0006"
     assert {k: _column_info(engine, *k)["data_type"] for k in NEW_COLUMNS} == NEW_COLUMNS
     assert _snapshot(engine) == mig["before"]["snapshot"]
@@ -510,7 +503,7 @@ def test_notice_columns_alone_do_not_block_downgrade(mig):
                 assert _version(engine) == "0005"
                 assert "privacy_notice_version" not in _columns(engine, "users")
             finally:
-                command.upgrade(mig["cfg"], "head")
+                command.upgrade(mig["cfg"], "0006")
         assert _version(engine) == "0006"
     finally:
         with engine.begin() as c:

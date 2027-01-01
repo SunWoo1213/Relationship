@@ -17,7 +17,7 @@
 동시에 적었는데, U2 가 이미 구현한 `PatternResult`/`detect_patterns` 는
 승격 이력을 전혀 모른다(패턴 모듈은 `app.memory.extract`/`promote` 를
 import 하지 않는다 -- 원칙6, `test_patterns_module_does_not_import_llm_or
-_embedding_modules`). 이 모듈은 아래 세 가지를 정한다.
+_embedding_modules`). 이 모듈은 아래 두 가지를 정한다.
 
 1. **미달 호출에서도 `memory_promote` trace 행을 쓴다.** `patterns.py`
    를 고쳐 `memory_pattern` 에 승격 정보를 얹으면 패턴 모듈이 승격 이력을
@@ -30,18 +30,11 @@ _embedding_modules`). 이 모듈은 아래 세 가지를 정한다.
    싣는다** -- 1번과 같은 선택이다. `person_id`/`unpromoted_count`/
    `min_events` 는 트리거 여부와 무관하게 항상 채운다(R-14 "이번 판정에
    실제로 쓴 min_events").
-3. **미달 행의 `considered_event_ids` 는 반드시 빈 목록이다.** 세기만
-   한 이벤트를 여기 넣으면 다음 호출의 "이미 본 이벤트" 합집합(결정
-   B(ii))에 들어가 그 이벤트들이 영원히 승격되지 않는다(조용한 데이터
-   유실). `_promote_and_trace` 의 미달 조기 반환은 `PromotionResult` 의
-   `considered_event_ids` 기본값(빈 리스트)을 그대로 두어 이를 코드
-   구조로 보장한다 -- `test_promote_person_four_unpromoted_events_are_not
-   _lost_and_promote_later_when_fifth_arrives` 가 이 성질 자체를 검증한다.
 
 ## 반환값과 trace 출력이 다른 이유 (구현 방법)
 
 `promote_person`(공개, 시그니처 `PromotionResult | None`)이 트리거가
-걸리지 않았을 때 `None` 을 돌려주는 것과, 위 1~3번이 요구하는 "미달에도
+걸리지 않았을 때 `None` 을 돌려주는 것과, 위 1~2번이 요구하는 "미달에도
 풍부한 trace 행"은 `@traced` 하나로 동시에 만족할 수 없다 -- `@traced` 는
 감싸인 함수의 반환값을 그대로 호출자에게 돌려주는 동시에 그 값을 trace
 `output` 으로 쓰기 때문에(`app/tools/context.py::traced`), 함수가 `None`
@@ -55,18 +48,9 @@ SQLAlchemy `JSON.none_as_null` 기본값이 `False` 라 SQL NULL 이 아니라 J
 extractor) -> PromotionResult`(트리거 여부와 무관하게 **항상**
 `PromotionResult` 를 돌려준다, 절대 `None` 이 아니다)를 `@traced` 로
 감싸고, 공개 `promote_person` 은 그 결과의 `considered_event_ids` 가
-비었으면(= 이번 호출에서 추출기를 부르지 않았으면, ★3 이 그 성질을
-보장한다) `None` 을, 아니면 그 결과를 그대로 돌려주는 한 줄짜리 래퍼다.
+비었으면(= 이번 호출에서 추출기를 부르지 않았으면) `None` 을, 아니면 그 결과를 그대로 돌려주는 한 줄짜리 래퍼다.
 `_owned_person` 은 `_promote_and_trace` 의 첫 줄에 있다 -- `promote_person`
 자신은 그 호출 하나뿐이라 "가장 먼저 확인한다"는 실질은 바뀌지 않는다.
-
-## 미승격 판정(결정 B(ii))
-
-`agent_traces` 를 `session_id` 와 무관하게 `tool_name='memory' AND
-step='memory_promote' AND output->>'person_id' = '<id>'` 로 누적 조회해,
-그 행들의 `considered_event_ids` 합집합을 구한다(`_considered_event_ids`).
-그 집합에 없는 그 인물의 `events` 가 미승격이다. 스키마를 바꾸지 않는다
-(`events` 에 컬럼을 더하지 않는다, 01-plan 결정 B).
 
 ## upsert 규칙 (결정 D-6)
 
@@ -110,7 +94,7 @@ from sqlalchemy import case, func, literal_column, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from app.db.models import AgentTrace, Event, FactSource, PersonFact
+from app.db.models import Event, FactSource, PersonFact
 from app.memory.extract import ExistingFact, ExtractEvent, FactExtractor, validate_extraction
 from app.memory.types import (
     MEMORY_TRACE_TOOL_NAME,
@@ -122,26 +106,6 @@ from app.memory.types import (
 from app.settings import DEFAULT_FACT_CONFIDENCE, MEMORY_PROMOTE_MAX_EVENTS, PATTERN_KEY_PREFIX, promote_min_events
 from app.tools.context import ToolContext, traced
 from app.tools.persons import _owned_person
-
-
-def _considered_event_ids(session: Session, person_id: int) -> set[int]:
-    """그 인물의 이전 `memory_promote` 행들이 이미 본 이벤트 id 합집합
-    (결정 B(ii)) -- `session_id` 와 무관하게 누적 조회한다. `output` 이
-    JSON `null` 인 행(있다면)은 `dict` 가 아니므로 건너뛴다."""
-
-    rows = session.execute(
-        select(AgentTrace.output)
-        .where(AgentTrace.tool_name == MEMORY_TRACE_TOOL_NAME)
-        .where(AgentTrace.step == STEP_MEMORY_PROMOTE)
-        .where(AgentTrace.output["person_id"].astext == str(person_id))
-    ).scalars().all()
-
-    considered: set[int] = set()
-    for output in rows:
-        if not isinstance(output, dict):
-            continue
-        considered.update(output.get("considered_event_ids") or [])
-    return considered
 
 
 def _upsert_fact(session: Session, person_id: int, fact: ExtractedFact) -> PromotedFact:
@@ -271,26 +235,18 @@ def _upsert_fact(session: Session, person_id: int, fact: ExtractedFact) -> Promo
 
 @traced(MEMORY_TRACE_TOOL_NAME, step=STEP_MEMORY_PROMOTE)
 def _promote_and_trace(ctx: ToolContext, person_id: int, extractor: FactExtractor) -> PromotionResult:
-    """실제 승격 판정. 트리거 여부와 무관하게 **항상** `PromotionResult`
-    를 돌려준다(모듈 docstring "반환값과 trace 출력이 다른 이유" 참고) --
-    이 값이 그대로 `memory_promote` trace `output` 이 된다. 공개
-    `promote_person` 이 이 결과를 보고 `None` 여부를 가른다."""
-
     person = _owned_person(ctx.session, person_id, ctx.user_id)
     min_events = promote_min_events()
 
-    considered = _considered_event_ids(ctx.session, person.id)
-
-    query = select(Event).where(Event.person_id == person.id).order_by(Event.occurred_at.asc())
-    if considered:
-        query = query.where(Event.id.notin_(considered))
+    query = (
+        select(Event)
+        .where(Event.person_id == person.id, Event.promoted_at.is_(None))
+        .order_by(Event.occurred_at.asc(), Event.id.asc())
+    )
     unpromoted_events = list(ctx.session.execute(query).scalars().all())
     unpromoted_count = len(unpromoted_events)
 
     if unpromoted_count < min_events:
-        # ★1·★2·★3 -- 미달에도 trace 행은 쓰되(모듈 docstring), 세기만
-        # 한 이벤트를 considered_event_ids 에 넣지 않는다(기본값 빈
-        # 리스트 그대로 -- 다음 호출에서 다시 미승격으로 잡혀야 한다).
         return PromotionResult(
             person_id=person.id,
             unpromoted_count=unpromoted_count,
@@ -325,6 +281,8 @@ def _promote_and_trace(ctx: ToolContext, person_id: int, extractor: FactExtracto
     extraction = extractor.extract(person.display_name, existing_facts, extract_events)
     validated = validate_extraction(extraction, extract_events)
 
+    for event in batch:
+        event.promoted_at = ctx.now()
     promoted: list[PromotedFact] = [
         _upsert_fact(ctx.session, person.id, fact) for fact in validated.facts
     ]

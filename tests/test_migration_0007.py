@@ -131,7 +131,7 @@ QUEUED = "INSERT INTO jobs (kind, person_id) VALUES ('promote', 7101)"
     ],
 )
 def test_the_table_refuses_a_job_that_cannot_exist(mig, columns, values, constraint):
-    given = {"kind": "'promote'", "person_id": "7101", **dict(zip(columns.split(", "), values.split(", ")))}
+    given = {"kind": "'promote'", "person_id": "7101", **dict(zip(columns.split(", "), values.split(", "), strict=True))}
     error = _constraint_violated(
         mig["engine"], f"INSERT INTO jobs ({', '.join(given)}) VALUES ({', '.join(given.values())})"
     )
