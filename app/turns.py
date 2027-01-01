@@ -28,7 +28,8 @@ logger = logging.getLogger(__name__)
 
 class TurnPool:
     def __init__(self) -> None:
-        self._slots = asyncio.Semaphore(LIMITS.turn_threads)
+        self._quick_slots = asyncio.Semaphore(LIMITS.turn_quick_threads)
+        self._quick_threads = ThreadPoolExecutor(LIMITS.turn_quick_threads, "quick")
         self._threads = ThreadPoolExecutor(LIMITS.turn_threads, "turn")
         self._seats = threading.Semaphore(LIMITS.turn_connections)
         self._running: set[Future[None]] = set()
@@ -44,8 +45,8 @@ class TurnPool:
 
     async def run(self, sessions: Sessions, work: Callable[[Sessions], T]) -> T:
         context = contextvars.copy_context()
-        async with slot(self._slots):
-            return await asyncio.wrap_future(self._threads.submit(context.run, work, self._seated(sessions)))
+        async with slot(self._quick_slots):
+            return await asyncio.wrap_future(self._quick_threads.submit(context.run, work, self._seated(sessions)))
 
     def start(self, sessions: Sessions, run_next: Callable[[Sessions], bool]) -> Future[None]:
         def run_one() -> None:
