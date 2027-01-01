@@ -334,6 +334,25 @@ SELECT id, session_id, input, output FROM agent_traces
 
 **끄는 법** — `.env` 의 `PUSH_DEV_PAGE_ENABLED` 를 비우고 서버를 다시 띄우면 `/push-dev/` 경로가 사라진다(운영에서는 켜지 않는다). 푸시 자체를 끄려면 `VAPID_*` 세 이름을 비운다(응답 `push` 가 `not_configured`). 이미 만든 구독 행은 남아 있어도 무해하다. 구독 해제 API 는 아직 없다(P8).
 
+### 작업자 실행 (대화가 끝난 뒤에 해도 되는 일)
+
+`app/worker.py`는 `jobs` 표에서 할 일을 꺼내 실행하는 별도 프로세스다. 백엔드와 같은 DB 접속 변수·AI 키를 쓴다. 작업자가 꺼져 있어도 대화는 된다. 할 일은 `jobs`에 쌓였다가 작업자가 켜지면 처리된다.
+
+```bash
+# bash — 백엔드를 띄운 것과 다른 터미널에서
+POSTGRES_PORT=5433 python -m app.worker
+```
+
+```powershell
+# PowerShell
+$env:POSTGRES_PORT="5433"; python -m app.worker
+```
+
+- 멈출 때는 `Ctrl+C`(운영은 `SIGTERM`). 하던 일을 끝내고 종료 코드 0으로 끝난다.
+- 로그는 백엔드와 같은 JSON 한 줄이고 `request_id`가 `job-<일 번호>.<시도 번호>`다. 일 하나의 줄만 보려면 `grep '"job-12\.'`.
+- 작업자가 갑자기 죽으면 하던 일은 90초 뒤 다시 줄을 선다. 같은 일의 결과가 두 번 저장되지는 않는다.
+- 실패하면 30초·60초·120초·240초 간격으로 다시 하고, 다섯 번째에도 실패하면 `status='dead'`로 남는다.
+
 ### 프론트 실행 (P8-frontend)
 
 화면은 `web/`(Vite + React + TypeScript)에 있고 세 개뿐이다 — 채팅(`#/chat`)·인물(`#/persons`, 카드는 `#/persons/<id>`)·브리핑(`#/briefings`). 프론트는 백엔드 API 를 읽고 보여 줄 뿐이라 **백엔드가 먼저 떠 있어야** 한다. Node 24 이상·npm 11 이상이 필요하다(`web/package.json` 의 `engines`).
@@ -397,13 +416,13 @@ PowerShell 도 같은 명령이다(`cd web` 뒤 한 줄씩). E2E 는 4173 포트
 
 ### 운영 compose 로 띄우기 (P9-infra — EC2 한 대, 로컬 스모크도 같은 명령)
 
-운영 구성(CR-005 · D17)은 `docker-compose.prod.yml` 하나다 — `caddy`(80/443, 자동 HTTPS, `/api/*` 접두 제거 프록시, 프론트 정적 서빙) · `backend`(FastAPI, 기동 시 `alembic upgrade head`) · `postgres`(pgvector, 볼륨 `pgdata`, **호스트 포트 없음**). 위 "로컬 DB" 절의 `docker-compose.yml` 과는 별개 프로젝트(`name: relationship-prod`)라 개발 DB 에 영향이 없다. 제품 코드는 그대로고 이미지 빌드가 프론트 `npm run build` 까지 한다.
+운영 구성(CR-005 · D17)은 `docker-compose.prod.yml` 하나다 — `caddy`(80/443, 자동 HTTPS, `/api/*` 접두 제거 프록시, 프론트 정적 서빙) · `backend`(FastAPI, 기동 시 `alembic upgrade head`) · `worker`(backend 와 같은 이미지에서 `python -m app.worker` 만 실행. backend 가 healthy 가 된 뒤, 즉 마이그레이션이 끝난 뒤에 뜬다) · `postgres`(pgvector, 볼륨 `pgdata`, **호스트 포트 없음**). 위 "로컬 DB" 절의 `docker-compose.yml` 과는 별개 프로젝트(`name: relationship-prod`)라 개발 DB 에 영향이 없다. 제품 코드는 그대로고 이미지 빌드가 프론트 `npm run build` 까지 한다.
 
 ```
 # 필수 변수가 든 파일(값은 여기에만) — 서버에서는 ./.env, 로컬 스모크는 비밀 없는 더미 파일
 docker compose -f docker-compose.prod.yml --env-file <파일> config --quiet      # 필수 변수 빠지면 거부
 GIT_SHA=$(git rev-parse --short HEAD) docker compose -f docker-compose.prod.yml --env-file <파일> up -d --build
-docker compose -f docker-compose.prod.yml ps                                      # 셋 다 running, backend·postgres healthy
+docker compose -f docker-compose.prod.yml ps                                      # 넷 다 running, backend·postgres healthy
 curl -sS http://localhost:<포트>/api/health                                       # {"status":"ok","db":"up","alembic_revision":"…"}
 docker compose -f docker-compose.prod.yml down                                    # -v 는 쓰지 않는다(security §4)
 ```

@@ -76,9 +76,9 @@ cd ~/Relationship
 GIT_SHA=$(git rev-parse --short HEAD) docker compose -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.prod.yml ps
 docker compose -f docker-compose.prod.yml logs --tail=100 caddy
-docker compose -f docker-compose.prod.yml logs --tail=200 backend
+docker compose -f docker-compose.prod.yml logs --tail=200 backend worker
 ```
-끝났다는 증거: `ps` 에 `caddy`·`backend`·`postgres` 셋이 `running`(backend·postgres `healthy`) · caddy 로그에 인증서 발급 성공(`certificate obtained successfully` 류) · backend 로그에 `alembic` 마이그레이션 줄 뒤 `Application startup complete`, `Traceback` 0.
+끝났다는 증거: `ps` 에 `caddy`·`backend`·`worker`·`postgres` 넷이 `running`(backend·postgres `healthy`) · caddy 로그에 인증서 발급 성공(`certificate obtained successfully` 류) · backend 로그에 `alembic` 마이그레이션 줄 뒤 `Application startup complete`, `Traceback` 0.
 첫 빌드는 프론트 `npm ci` 포함 수 분 걸린다(t4g.small). 실패하면 `logs` 를 메인 세션에 붙여 준다(비밀 값이 찍히지 않는지 먼저 본다).
 
 ## 7. 스모크 (판정 표 U4 행 — 에이전트가 돌리는 GET 과 사용자가 돌리는 것)
@@ -109,4 +109,4 @@ GIT_SHA=$(git rev-parse --short HEAD) docker compose -f docker-compose.prod.yml 
 - 서버가 응답하지 않으면 발표는 **로컬 실행**(`docs/RUNNING.md`)으로 한다. 발표 전날 저녁 7단계 S1·S2 를 한 번 더 돈다.
 
 ## 끝났다는 증거 (04-review 가 본다)
-`https://<호스트명>/api/health` 200 · S10 404 ×3 · 데모 5단계 사용자 확인 · `docker compose ps` 세 서비스 healthy · `.env` 권한 600 · 보안 그룹 규칙 3개 · Budgets 3개 — 전부 **이름·상태만** 03-log 에 적는다.
+`https://<호스트명>/api/health` 200 · S10 404 ×3 · 데모 5단계 사용자 확인 · `docker compose ps` 네 서비스 running(backend·postgres healthy) · `.env` 권한 600 · 보안 그룹 규칙 3개 · Budgets 3개 — 전부 **이름·상태만** 03-log 에 적는다.

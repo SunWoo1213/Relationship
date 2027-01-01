@@ -200,11 +200,11 @@ jobs:
             grep -qi "^$name: " "$RUNNER_TEMP/api-headers.txt"
           done
           grep -qi '^cache-control: no-store' "$RUNNER_TEMP/api-headers.txt"
-      - name: 백엔드 로그에 오류 0
+      - name: 백엔드·작업자 로그에 오류 0
         run: |
-          docker compose --env-file "$APP_ENV_FILE" -f docker-compose.prod.yml logs backend > "$RUNNER_TEMP/backend.log"
+          docker compose --env-file "$APP_ENV_FILE" -f docker-compose.prod.yml logs backend worker > "$RUNNER_TEMP/backend.log"
           if grep -qE 'Traceback|"level": "ERROR"' "$RUNNER_TEMP/backend.log"; then
-            echo "::error::backend 로그에 오류가 있다"
+            echo "::error::backend 또는 worker 로그에 오류가 있다"
             exit 1
           fi
       - name: 실패 시 로그 출력

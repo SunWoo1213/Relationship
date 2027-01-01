@@ -1,6 +1,6 @@
 # Refs: P9-infra D17 R14 R-U10D-1 R-U10D-4 R-U10D-9 security
 #
-# 운영 compose — EC2 1대에 caddy(80/443) · backend(FastAPI) · postgres(pgvector) 3개를 올린다.
+# 운영 compose — EC2 1대에 caddy(80/443) · backend(FastAPI) · worker(뒤에서 하는 일) · postgres(pgvector) 4개를 올린다.
 # 로컬 개발 DB 용 docker-compose.yml 과 별개다(그 파일은 건드리지 않는다).
 #
 # 비밀 값은 이 파일에 없다. `${NAME}` 보간은 서버의 `.env`(또는 --env-file)에서, 백엔드 앱 설정은
@@ -59,6 +59,24 @@ services:
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
       start_period: 60s
+    logging: *default-logging
+
+  worker:
+    build:
+      context: .
+      target: backend
+    image: relationship-backend:${GIT_SHA:-local}
+    command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
+    stop_grace_period: 90s
+    env_file:
+      - ${APP_ENV_FILE:-.env}
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}@postgres:5432/${POSTGRES_DB}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required (.env)}
+    depends_on:
+      backend:
+        condition: service_healthy
     logging: *default-logging
 
   caddy:

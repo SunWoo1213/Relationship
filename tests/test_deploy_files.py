@@ -25,7 +25,7 @@ ENTRYPOINT = "docker/entrypoint.sh"
 DOCKERIGNORE = ".dockerignore"
 ENV_EXAMPLE = ".env.example"
 
-SERVICES = ("caddy", "backend", "postgres")
+SERVICES = ("caddy", "backend", "worker", "postgres")
 
 
 def _read(relpath: str) -> str:
@@ -133,8 +133,7 @@ def test_compose_project_name_is_relationship_prod():
 
 
 # ② -------------------------------------------------------------------------------------------
-def test_compose_has_three_services():
-    """② 서비스 caddy·backend·postgres 셋 다 있다(그 밖의 서비스는 없다)."""
+def test_compose_has_exactly_these_services():
     blocks = _service_blocks(_read(COMPOSE))
     assert set(blocks) == set(SERVICES)
 
@@ -203,7 +202,6 @@ def test_required_variables_use_colon_question():
 
 # ⑧ -------------------------------------------------------------------------------------------
 def test_restart_unless_stopped_on_all_services():
-    """⑧ 세 서비스 모두 `restart: unless-stopped`(재부팅·프로세스 종료를 버틴다)."""
     blocks = _service_blocks(_read(COMPOSE))
     for name in SERVICES:
         assert re.search(r"^\s*restart:\s*unless-stopped\s*$", blocks[name], re.M), name
