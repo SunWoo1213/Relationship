@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 import app.settings as settings
 from app.db.models import AgentTrace, Event, FactSource, Person, PersonFact
@@ -601,3 +601,34 @@ def test_promote_person_excludes_pattern_prefixed_facts_from_existing_facts_sent
     _, existing_facts, _ = extractor.captured[0]
     keys = {fact.key for fact in existing_facts}
     assert keys == {"hobby"}
+
+
+@pytest.mark.dbtest
+def test_promotion_progress_does_not_depend_on_the_trace_table(db_session) -> None:
+    person = _make_person(db_session)
+    events = _add_events(db_session, person, 5)
+    extractor = FakeFactExtractor()
+    promote_person(_ctx(db_session), person.id, extractor)
+    db_session.execute(delete(AgentTrace))
+
+    assert promote_person(_ctx(db_session), person.id, extractor) is None
+    assert extractor.call_count == 1
+    assert [event.promoted_at for event in events] == [NOW] * 5
+
+
+@pytest.mark.dbtest
+def test_events_at_the_same_moment_are_read_in_the_order_they_were_saved(db_session) -> None:
+    person = _make_person(db_session)
+    ids = [900_000_000 + n for n in (5, 3, 1, 4, 2)]
+    for event_id in ids:
+        db_session.add(
+            Event(
+                id=event_id, person_id=person.id, type="other", content="내용", raw_utterance="내용", occurred_at=NOW
+            )
+        )
+        db_session.flush()
+
+    result = promote_person(_ctx(db_session), person.id, FakeFactExtractor())
+
+    assert result is not None
+    assert result.considered_event_ids == sorted(ids)
