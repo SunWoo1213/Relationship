@@ -91,7 +91,7 @@ def test_health_ok(client: TestClient) -> None:
     body = resp.json()
     assert body["status"] == "ok"
     assert body["db"] == "up"
-    assert body["alembic_revision"] == "0007"
+    assert body["alembic_revision"] == "0008"
 
     text = resp.text
     assert "postgresql://" not in text
@@ -138,7 +138,7 @@ def test_health_says_a_job_died_without_saying_how_many_or_whose(client, db_sess
     assert body == {
         "status": "ok",
         "db": "up",
-        "alembic_revision": "0007",
+        "alembic_revision": "0008",
         "worker": body["worker"],
         "jobs": "dead",
     }

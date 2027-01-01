@@ -93,7 +93,7 @@ S3_1_TABLE_COLUMNS = {
         "privacy_notice_accepted_at",
     },
     "auth_sessions": {"id", "user_id", "token_hash", "created_at", "expires_at"},
-    "chat_messages": {"id", "user_id", "role", "content", "question_id", "created_at"},
+    "chat_messages": {"id", "user_id", "role", "content", "question_id", "turn_id", "created_at"},
     # 0005 보충(CR-008): MCP 개인 접근 토큰.
     "mcp_tokens": {"id", "user_id", "token_hash", "created_at", "expires_at", "last_used_at"},
     "jobs": {
@@ -110,6 +110,23 @@ S3_1_TABLE_COLUMNS = {
         "finished_at",
     },
     "worker_heartbeat": {"id", "seen_at"},
+    "turns": {
+        "id",
+        "user_id",
+        "request_key",
+        "kind",
+        "question_id",
+        "status",
+        "attempt",
+        "tries",
+        "ai_calls",
+        "lease_until",
+        "result",
+        "error_code",
+        "received_at",
+        "queued_at",
+        "finished_at",
+    },
 }
 
 NULLABLE_COLUMNS = {
@@ -129,6 +146,9 @@ NULLABLE_COLUMNS = {
     "lease_until",
     "last_error",
     "finished_at",
+    "turn_id",
+    "result",
+    "error_code",
 }
 
 JSONB_COLUMNS = {
@@ -137,6 +157,7 @@ JSONB_COLUMNS = {
     ("push_subscriptions", "keys"),
     ("agent_traces", "input"),
     ("agent_traces", "output"),
+    ("turns", "result"),
 }
 
 TIMESTAMP_COLUMNS = {
@@ -159,6 +180,10 @@ TIMESTAMP_COLUMNS = {
     ("jobs", "created_at"),
     ("jobs", "finished_at"),
     ("worker_heartbeat", "seen_at"),
+    ("turns", "lease_until"),
+    ("turns", "received_at"),
+    ("turns", "queued_at"),
+    ("turns", "finished_at"),
 }
 
 # FK: (table, column, referred_table, referred_column)
@@ -174,6 +199,9 @@ EXPECTED_FKS = {
     ("chat_messages", "user_id", "users", "id"),
     ("mcp_tokens", "user_id", "users", "id"),  # 0005 보충(CR-008)
     ("jobs", "person_id", "persons", "id"),
+    ("turns", "user_id", "users", "id"),
+    ("turns", "question_id", "pending_questions", "id"),
+    ("chat_messages", "turn_id", "turns", "id"),
 }
 
 
@@ -184,7 +212,7 @@ def _table(name: str):
 def test_table_name_set_matches_s3_1_exactly_and_person_embeddings_absent():
     names = set(Base.metadata.tables.keys())
     assert names == set(S3_1_TABLE_COLUMNS.keys())
-    assert len(names) == 15
+    assert len(names) == 16
     assert "person_embeddings" not in names
 
 
@@ -198,11 +226,11 @@ def test_each_table_column_set_matches_s3_1_exactly():
         )
 
 
-def test_total_column_count_equals_99_verified_by_literal_transcription_of_s3_1():
+def test_total_column_count_equals_115_verified_by_literal_transcription_of_s3_1():
     total = sum(len(cols) for cols in S3_1_TABLE_COLUMNS.values())
     actual_total = sum(len(t.columns) for t in Base.metadata.tables.values())
-    assert total == 99
-    assert actual_total == 99
+    assert total == 115
+    assert actual_total == 115
 
 
 def _check_constraints(table_name: str) -> list[CheckConstraint]:
@@ -265,14 +293,16 @@ def test_exactly_eight_check_constraints_exist_total():
     assert total == 8
 
 
-def test_all_ten_foreign_keys_have_ondelete_cascade():
+def test_all_foreign_keys_cascade_except_a_message_outlives_its_turn():
     found = set()
     for table in Base.metadata.tables.values():
         for fk in table.foreign_keys:
-            assert fk.ondelete == "CASCADE", f"{table.name}.{fk.parent.name} ondelete={fk.ondelete}"
+            outlives = (table.name, fk.parent.name) == ("chat_messages", "turn_id")
+            expected = "SET NULL" if outlives else "CASCADE"
+            assert fk.ondelete == expected, f"{table.name}.{fk.parent.name} ondelete={fk.ondelete}"
             found.add((table.name, fk.parent.name, fk.column.table.name, fk.column.name))
     assert found == EXPECTED_FKS
-    assert len(found) == 10
+    assert len(found) == 13
 
 
 def test_fact_sources_has_composite_primary_key_and_no_surrogate_id_column():
@@ -323,8 +353,8 @@ def test_not_null_columns_cover_all_tool_signature_required_arguments():
 
 
 def test_jsonb_columns_have_jsonb_type():
-    """options/context/keys/input/output 5개 컬럼이 JSONB 타입이다."""
-    assert len(JSONB_COLUMNS) == 5
+    """options/context/keys/input/output/result 6개 컬럼이 JSONB 타입이다."""
+    assert len(JSONB_COLUMNS) == 6
     for table_name, column_name in JSONB_COLUMNS:
         column = _table(table_name).columns[column_name]
         assert isinstance(column.type, JSONB)
@@ -362,6 +392,7 @@ EXPECTED_INDEXES = {
         ("uq_jobs_promote_queued", "partial"),
         ("uq_jobs_promote_running", "partial"),
     ],
+    "turns": [("ix_turns_open", "partial"), ("uq_turns_user_id_running", "partial")],
 }
 
 
@@ -376,7 +407,7 @@ def test_all_expected_indexes_exist_with_partial_index_having_postgresql_where()
             if kind == "partial":
                 where_clause = index_by_name[index_name].dialect_options["postgresql"]["where"]
                 assert where_clause is not None
-    assert total == 18
+    assert total == 20
 
 
 def test_ddl_compiles_with_vector_1536_and_on_delete_cascade_in_postgresql_dialect():

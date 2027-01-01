@@ -21,7 +21,7 @@ from app.db.base import Base  # noqa: E402
 def test_expected_tables_matches_base_metadata_exactly():
     """`EXPECTED_TABLES` 는 하드코딩이 아니라 `Base.metadata.tables` 에서 그대로 가져온 것이다."""
     assert set(sc.EXPECTED_TABLES) == set(Base.metadata.tables.keys())
-    assert len(sc.EXPECTED_TABLES) == 15
+    assert len(sc.EXPECTED_TABLES) == 16
 
 
 def test_expected_tables_excludes_person_embeddings_and_relation_tables():
@@ -55,13 +55,15 @@ def test_missing_values_helper_finds_absent_entries():
 
 def test_model_index_expectations_returns_every_name_and_each_partial_condition():
     names, partial = sc.model_index_expectations()
-    assert len(names) == 18
+    assert len(names) == 20
     assert partial == {
         "ix_pending_questions_session_id_unanswered": "answered_at IS NULL",
         "ix_events_person_id_unpromoted": "promoted_at IS NULL",
         "ix_jobs_queued": "status = 'queued'",
         "uq_jobs_promote_queued": "status = 'queued'",
         "uq_jobs_promote_running": "status = 'running'",
+        "ix_turns_open": "status IN ('queued', 'running')",
+        "uq_turns_user_id_running": "status = 'running'",
     }
     assert set(partial) <= names
 
@@ -80,6 +82,9 @@ def test_model_unique_constraint_expectations_returns_fix_020_three_plus_0003_tw
         ("auth_sessions", "uq_auth_sessions_token_hash"),
         ("mcp_tokens", "uq_mcp_tokens_user_id"),
         ("mcp_tokens", "uq_mcp_tokens_token_hash"),
+        ("turns", "uq_turns_user_id_request_key"),
+        ("turns", "uq_turns_question_id"),
+        ("chat_messages", "uq_chat_messages_turn_id_role"),
     }
 
 
