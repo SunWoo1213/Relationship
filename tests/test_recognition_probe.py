@@ -43,6 +43,8 @@ def _server(request: httpx.Request) -> httpx.Response:
     if path in ("/auth/signup", "/auth/login"):
         return httpx.Response(200, json={}, headers={"set-cookie": "session=s; HttpOnly"})
     if path == "/chat":
+        if "Idempotency-Key" not in request.headers:
+            return httpx.Response(400, json={"detail": {"code": "idempotency_key_missing"}})
         return httpx.Response(200, json={"reply": "r", "stored": [], "stop_reason": "end_turn", "trace_ids": [1, 2, 3]})
     if path == "/persons":
         return httpx.Response(200, json=[{"id": 1}])

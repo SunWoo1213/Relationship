@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import hashlib
+import uuid
 from datetime import datetime, timedelta, timezone
 from functools import partial
 
@@ -458,11 +459,12 @@ def test_non_json_content_types_are_rejected_and_write_nothing(
     assert _signup(client, "formattack").status_code == 201
     before = _row_counts(db_session)
 
-    as_text = client.post(path, content=json_text, headers={"Content-Type": "text/plain"})
+    key = {"Idempotency-Key": str(uuid.uuid4())}
+    as_text = client.post(path, content=json_text, headers={**key, "Content-Type": "text/plain"})
     as_form = client.post(
         path,
         content="utterance=x&answer=%EC%98%88&endpoint=https%3A%2F%2Fpush.example%2Fx",
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        headers={**key, "Content-Type": "application/x-www-form-urlencoded"},
     )
 
     assert as_text.status_code in (415, 422)
@@ -499,7 +501,8 @@ def test_json_shaped_body_without_content_type_is_rejected_and_writes_nothing(
         '{"utterance": "x", "answer": "예", "username": "noctype2", "password": "test-only-pass-1234", '
         '"endpoint": "https://push.example/ep", "keys": {"p256dh": "AAAA", "auth": "BBBB"}}'
     )
-    resp = client.post(path, content=body)  # str 본문 -- httpx 는 Content-Type 을 붙이지 않는다
+    # str 본문 -- httpx 는 Content-Type 을 붙이지 않는다
+    resp = client.post(path, content=body, headers={"Idempotency-Key": str(uuid.uuid4())})
 
     assert "content-type" not in {k.lower() for k in resp.request.headers}
     assert 400 <= resp.status_code < 500

@@ -6,24 +6,25 @@ import time
 import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 import pytest
 from psycopg.errors import LockNotAvailable
 from sqlalchemy.exc import OperationalError
 
 from app import turns
-from app.agent import run_turn
-from app.api.deps import get_embedder, get_judge
+from app.agent import FakeProposer, run_turn
+from app.api.deps import get_embedder, get_judge, get_proposer
 from app.db.session import SessionLocal, session_scope
 from app.er.judge import FakeJudge, JudgeUnavailable
 from app.jobs import store
 from app.main import create_app
+from app.outside import MAX_ASKS
 from app.settings import LIMITS
 from tests.auth_helpers import committed_login
 from tests.chat_client import send
 from tests.job_helpers import rows
-from tests.live_server import serve
+from tests.live_server import cookie_header, serve
 from tests.test_promotion_after_chat import add_person, meal, propose, update
 from tests.test_request_log import log_text as log_text
 
@@ -111,21 +112,22 @@ def test_a_chip_answer_holds_no_transaction_while_any_ai_call_runs(app, client, 
     assert seen == [("embed", 0), ("embed", 0), ("judge", 0)]
 
 
-def test_other_requests_are_answered_while_more_chats_than_request_slots_wait_for_the_ai(app, client, ai, people):
+def test_other_requests_are_answered_while_more_chats_than_request_slots_wait_for_the_ai(app, client):
     release, inside = threading.Event(), threading.Semaphore(0)
 
-    def hold(step):
-        if step == "embed":
+    class Slow(FakeProposer):
+        def propose(self, utterance, now):
             inside.release()
             assert release.wait(30)
+            return super().propose(utterance, now)
 
-    ai.during = hold
+    app.dependency_overrides[get_proposer] = lambda: Slow()
     chats = LIMITS.request_slots + 5
-    propose(app, {f"{n}번째 점심": [meal("민수")] for n in range(chats)})
 
-    with serve(app, client.cookies) as http, ThreadPoolExecutor(chats) as pool:
+    with serve(app, client.cookies) as http, ExitStack() as accounts, ThreadPoolExecutor(chats) as pool:
+        cookies = [accounts.enter_context(committed_login(app, SessionLocal)).cookies for _ in range(chats)]
         try:
-            sent = [pool.submit(send, http, f"{n}번째 점심") for n in range(chats)]
+            sent = [pool.submit(send, http, "안녕", headers=cookie_header(c)) for c in cookies]
             held = all(inside.acquire(timeout=10) for _ in range(chats))
             meanwhile = [http.get(path, timeout=3).status_code for path in ("/health", "/persons")]
         finally:
@@ -147,8 +149,8 @@ def test_a_failed_embedding_half_way_saves_nothing(app, client, ai, people):
 
     resp = send(client, "같이 먹었어")
 
-    assert resp.status_code == 500
-    assert rows("SELECT count(*) FROM chat_messages WHERE user_id = :u", u=client.user_id) == [(0,)]
+    assert (resp.status_code, resp.json()["turn"]["error"]) == (200, "internal_error")
+    assert rows("SELECT count(*) FROM events WHERE person_id = ANY(:p)", p=list(people.values())) == [(0,)]
     assert rows("SELECT count(*) FROM agent_traces WHERE session_id = :s", s=f"chat:{client.user_id}") == [(0,)]
 
 
@@ -220,7 +222,7 @@ def test_a_person_changed_meanwhile_makes_a_chat_ask_the_judge_again(app, client
     assert ai.steps == ["embed", "judge", "judge"]
 
 
-def test_a_chat_whose_answers_never_stop_going_stale_is_told_to_retry_and_saves_nothing(app, client, ai, people):
+def test_a_chat_whose_answers_never_stop_going_stale_fails_as_busy_and_saves_nothing(app, client, ai, people):
     def someone_keeps_renaming_the_person(step):
         rows("UPDATE persons SET display_name = :n WHERE id = :p", n=f"민수{len(ai.steps)}", p=people["민수"])
 
@@ -229,8 +231,9 @@ def test_a_chat_whose_answers_never_stop_going_stale_is_told_to_retry_and_saves_
 
     resp = send(client, "먹었어")
 
-    assert (resp.status_code, resp.json()) == (503, {"detail": {"code": "busy"}})
-    assert rows("SELECT count(*) FROM chat_messages WHERE user_id = :u", u=client.user_id) == [(0,)]
+    assert (resp.status_code, resp.json()["turn"]["error"]) == (200, "busy")
+    assert rows("SELECT ai_calls FROM turns WHERE user_id = :u", u=client.user_id) == [(MAX_ASKS,)]
+    assert rows("SELECT count(*) FROM events WHERE person_id = ANY(:p)", p=list(people.values())) == [(0,)]
 
 
 @contextmanager
@@ -244,11 +247,15 @@ def test_chats_waiting_for_one_account_do_not_hold_up_other_accounts(app, client
     waiting = LIMITS.turn_connections + 2
     propose(app, {"먹었어": [meal("민수")], "안녕": []})
 
-    with committed_login(app, SessionLocal) as stranger, ThreadPoolExecutor(waiting + 1) as pool:
+    with (
+        committed_login(app, SessionLocal) as stranger,
+        serve(app, client.cookies) as http,
+        ThreadPoolExecutor(waiting) as pool,
+    ):
         with account_held_by_someone_else(client.user_id):
-            sent = [pool.submit(send, client, "먹었어") for _ in range(waiting)]
+            sent = [pool.submit(send, http, "먹었어") for _ in range(waiting)]
             time.sleep(1)
-            strangers = pool.submit(send, stranger, "안녕").result(5)
+            strangers = send(http, "안녕", headers=cookie_header(stranger.cookies))
             still_waiting = [chat.done() for chat in sent]
         statuses = Counter(chat.result().status_code for chat in sent)
 
@@ -282,7 +289,7 @@ def test_a_chat_that_waited_for_a_lock_keeps_the_answers_it_already_has(app, cli
     assert ai.steps == ["embed", "judge"]
 
 
-def test_a_chat_that_waits_too_long_for_a_lock_is_told_to_retry_and_saves_nothing(
+def test_a_chat_that_waits_too_long_for_a_lock_fails_as_busy_and_saves_nothing(
     app, client, ai, people, monkeypatch
 ):
     monkeypatch.setattr(turns, "LIMITS", LIMITS._replace(db_lock_timeout_ms=300))
@@ -293,10 +300,9 @@ def test_a_chat_that_waits_too_long_for_a_lock_is_told_to_retry_and_saves_nothin
         resp = send(client, "먹었어")
         waited = time.monotonic() - started
 
-    assert (resp.status_code, resp.json()) == (503, {"detail": {"code": "busy"}})
-    assert resp.headers["Retry-After"]
+    assert (resp.status_code, resp.json()["turn"]["error"]) == (200, "busy")
     assert waited < 3
-    assert rows("SELECT count(*) FROM chat_messages WHERE user_id = :u", u=client.user_id) == [(0,)]
+    assert rows("SELECT count(*) FROM events WHERE person_id = ANY(:p)", p=list(people.values())) == [(0,)]
 
 
 def test_a_chip_pressed_twice_while_the_ai_thinks_is_saved_once(app, client, ai, people):
@@ -332,7 +338,7 @@ def test_a_judge_failure_is_logged_once_even_when_the_chat_runs_again_for_a_lock
         return done
 
     runs = []
-    monkeypatch.setattr("app.api.routes.run_turn", lose_the_lock_once)
+    monkeypatch.setattr("app.chat.work.run_turn", lose_the_lock_once)
     ai.during = time_out
     propose(app, {"먹었어": [meal("민수")]})
 

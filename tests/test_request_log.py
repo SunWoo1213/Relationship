@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
 
 from app.api.deps import get_embedder, get_proposer, get_session
 from app.api.schemas import ChatOut
@@ -17,6 +16,7 @@ from app.briefing.scheduler import run_scheduler_loop
 from app.main import create_app
 from tests.auth_helpers import DEFAULT_USER_ID, logged_in_client
 from tests.chat_client import send
+from tests.job_helpers import rows
 from tests.live_server import serve
 
 LOG_CONFIG = Path(__file__).resolve().parents[1] / "app" / "log_config.json"
@@ -146,15 +146,15 @@ def test_lines_of_one_briefing_loop_round_share_a_job_id(log_text):
     assert SECRET not in log_text()
 
 
-def _pydantic_error(session) -> None:
+def _pydantic_error() -> None:
     ChatOut.model_validate({"reply": {SECRET: 1}, "session_id": "x"})
 
 
-def _database_error(session) -> None:
-    session.execute(text("SELECT CAST(:a AS int)"), {"a": SECRET})
+def _database_error() -> None:
+    rows("SELECT CAST(:a AS int)", a=SECRET)
 
 
-def _key_error(session) -> None:
+def _key_error() -> None:
     raise KeyError(SECRET)
 
 
@@ -169,7 +169,7 @@ def _key_error(session) -> None:
 def test_a_failing_chat_leaves_no_chat_text_or_token_in_the_log(db_session, log_text, fail, error_type):
     class FailingProposer:
         def propose(self, utterance, now):
-            fail(db_session)
+            fail()
 
     app = create_app()
     app.dependency_overrides[get_session] = lambda: db_session
@@ -180,12 +180,12 @@ def test_a_failing_chat_leaves_no_chat_text_or_token_in_the_log(db_session, log_
     with serve(app, cookies) as http:
         resp = send(http, SECRET)
 
-    assert resp.status_code == 500
+    assert (resp.status_code, resp.json()["turn"]["error"]) == (200, "internal_error")
     lines = _lines(log_text)
     error = next(line for line in lines if "error" in line)
     assert error["request_id"] == resp.headers["X-Request-ID"]
     assert error["error"][0]["type"] == error_type
     access = next(line for line in lines if line["logger"] == "app.access")
-    assert (access["route"], access["status"], access["user_id"]) == ("/chat", 500, DEFAULT_USER_ID)
+    assert (access["route"], access["status"], access["user_id"]) == ("/chat", 200, DEFAULT_USER_ID)
     for private in (SECRET, *cookies.values()):
         assert private not in log_text()

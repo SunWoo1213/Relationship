@@ -235,7 +235,7 @@ def test_chat_invalid_session_id_header_is_ignored_and_returns_200(app_and_clien
 # ---------------------------------------------------------------------------
 
 
-def test_chat_provider_error_returns_200_with_no_storage_and_loop_error_trace(
+def test_chat_provider_error_is_a_failed_turn_with_no_storage_and_loop_error_trace(
     app_and_client, db_session
 ):
     app, client = app_and_client
@@ -246,9 +246,8 @@ def test_chat_provider_error_returns_200_with_no_storage_and_loop_error_trace(
 
     assert resp.status_code == 200
     body = resp.json()
-    assert body["reply"]
-    assert body["stored"] == {"persons": 0, "events": 0, "schedules": 0}
-    assert body["pending_question"] is None
+    assert (body["turn"]["status"], body["turn"]["error"]) == ("failed", "ai_unavailable")
+    assert (body["reply"], body["stored"], body["pending_question"]) == (None, None, None)
 
     rows = (
         db_session.execute(
@@ -274,7 +273,7 @@ def test_chat_provider_error_returns_200_with_no_storage_and_loop_error_trace(
 # ---------------------------------------------------------------------------
 
 
-def test_chat_db_error_does_not_return_200(db_session, fake_embedder):
+def test_chat_db_error_is_a_failed_turn_and_shows_no_detail(db_session, fake_embedder):
     app = create_app()
     app.dependency_overrides[get_session] = lambda: db_session
     app.dependency_overrides[get_proposer] = lambda: _DbErrorProposer()
@@ -283,7 +282,8 @@ def test_chat_db_error_does_not_return_200(db_session, fake_embedder):
 
     resp = send(client, "아무 발화", headers={"X-Session-Id": "chat-db-error"})
 
-    assert resp.status_code != 200
+    turn = resp.json()["turn"]
+    assert (resp.status_code, turn["status"], turn["error"]) == (200, "failed", "internal_error")
     assert "simulated-db-failure-detail" not in resp.text
 
 
@@ -335,7 +335,7 @@ def test_chat_partial_rollback_when_second_mention_resolve_fails(
     0"과 어긋났다 -- 재현: `app.agent.loop.resolve` 를 둘째 언급에서만
     실패하도록 몽키패치).
 
-    확인: (1) 200 이 돌아온다. (2) 첫 언급이 **실제로 merge 되고**(밴드
+    확인: (1) 200 이고 턴은 `failed` 다. (2) 첫 언급이 **실제로 merge 되고**(밴드
     캡처) 둘째 `resolve` 호출이 **실제로 일어났다** --
     이 단언이 없으면 임베더 부재로 첫 언급부터 `identity`/`new_person`
     으로 빠져 시나리오 자체가 성립하지 않는 채로 통과하는 "헛돎"을
@@ -399,8 +399,8 @@ def test_chat_partial_rollback_when_second_mention_resolve_fails(
 
     assert resp.status_code == 200
     body = resp.json()
-    assert body["stored"] == {"persons": 0, "events": 0, "schedules": 0}
-    assert body["pending_question"] is None
+    assert (body["turn"]["status"], body["turn"]["error"]) == ("failed", "ai_unavailable")
+    assert (body["stored"], body["pending_question"]) == (None, None)
 
     # 시나리오가 실제로 성립했는지(헛돌지 않았는지) 먼저 확인한다 --
     # 첫 언급은 real_resolve 로 merge 됐고, 둘째 resolve 호출이 실제로

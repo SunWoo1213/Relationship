@@ -531,7 +531,7 @@ def test_chat_session_id_without_header_is_account_session(world):
 
 
 def test_loop_resolving_to_other_users_person_ends_with_person_not_found(world, monkeypatch):
-    """ER 이 (가정상) B 의 인물을 골라도 툴 층이 `PersonNotFound` 로 막는다 -- 200 오류 답, B 불변."""
+    """ER 이 (가정상) B 의 인물을 골라도 툴 층이 `PersonNotFound` 로 막는다 -- 실패한 턴, B 불변."""
     utterance, tool_calls = _chat_new_mention(world.client_a)
     world.app.dependency_overrides[get_proposer] = lambda: FakeProposer(
         table={utterance: tool_calls}
@@ -551,8 +551,7 @@ def test_loop_resolving_to_other_users_person_ends_with_person_not_found(world, 
     resp = send(world.client_a, utterance)
 
     assert resp.status_code == 200
-    body = resp.json()
-    assert body["stored"] == {"persons": 0, "events": 0, "schedules": 0}
+    assert (resp.json()["turn"]["error"], resp.json()["stored"]) == ("turn_failed", None)
     errors = world.db.execute(
         select(AgentTrace).where(
             AgentTrace.session_id == f"chat:{A_ID}", AgentTrace.step == "loop_error"

@@ -173,17 +173,6 @@ def test_chat_real_commit_persists_event_and_trace(db_engine, fake_embedder) -> 
 def test_chat_db_error_during_record_commits_nothing_and_leaves_no_trace(
     db_engine, fake_embedder, monkeypatch
 ) -> None:
-    """기록 단계(`add_event` 실행)에서 실제 `SQLAlchemyError` 가 나면, 그
-    요청이 쓴 행은 0 이고 `loop_error` trace 조차 남지 않는다 -- **알려진
-    한계(결정 H)**, 바뀌면 이 테스트를 의도적으로 고친다.
-
-    원인: `POST /chat` 은 `LoopError`/`JudgeUnavailable`/`ToolError` 만
-    잡고 `SQLAlchemyError` 는 잡지 않고 그대로 올려 `get_session()` 의
-    `rollback()` 을 타게 한다(`PendingRollbackError` 회피, 결정 H). 그
-    결과 이 요청이 `begin_nested()` 세이브포인트 안에서 flush 한 모든
-    행(업무 데이터는 물론 `tool_error`/`loop_*` 중간 trace 까지)이 함께
-    사라지고, 라우트의 `_record_loop_error()` 자체가 호출되지 않으므로
-    `loop_error` 행도 생기지 않는다."""
     user_id = _unique("chat-dberr")
     session_id = f"chat:{user_id}"  # U3b -- 대화 세션은 서버가 계정에서 만든다
     stack = ExitStack()  # 로그인 사용자·세션 행 정리(committed_login)
@@ -255,8 +244,7 @@ def test_chat_db_error_during_record_commits_nothing_and_leaves_no_trace(
 
         resp = send(client, utterance)
 
-        assert resp.status_code == 500
-        assert resp.json() == {"detail": {"code": "internal_error"}}
+        assert (resp.status_code, resp.json()["turn"]["error"]) == (200, "internal_error")
         assert "simulated-fix023-record-failure" not in resp.text
 
         check = Session(bind=db_engine)
@@ -273,7 +261,6 @@ def test_chat_db_error_during_record_commits_nothing_and_leaves_no_trace(
                 .scalars()
                 .all()
             )
-            # 알려진 한계(결정 H) -- 이 요청의 trace 는 0 행이다(docstring 참고).
             assert trace_rows == []
         finally:
             check.close()

@@ -153,7 +153,7 @@ def test_history_item_shape_matches_frontend_type(env):
     items = env.history(env.a)
 
     for item in items:
-        assert set(item) == {"id", "role", "content", "question_id", "created_at"}
+        assert set(item) == {"id", "role", "content", "question_id", "created_at", "turn"}
         assert isinstance(item["id"], int)
         assert item["role"] in ("user", "assistant")
         assert isinstance(item["content"], str)
@@ -309,18 +309,18 @@ class _FailingProposer:
         raise JudgeUnavailable("timeout")
 
 
-def test_failed_chat_request_leaves_no_history_rows(env):
+def test_a_chat_that_failed_on_a_database_error_keeps_only_what_i_said(env):
     r1 = send(env.a, UTT1)
     assert r1.status_code == 200
-    assert env.count(A_ID) == 2  # 앞선 성공 턴의 기록은 남는다
+    before = env.history(env.a)
     env.app.dependency_overrides[get_proposer] = lambda: _DbErrorProposer()
 
     resp = send(env.a, UTT2)
 
-    assert resp.status_code == 500
-    assert env.count(A_ID) == 2
-    assert [i["content"] for i in env.history(env.a)][0] == UTT1
-    assert UTT2 not in [i["content"] for i in env.history(env.a)]
+    assert (resp.status_code, resp.json()["turn"]["error"]) == (200, "internal_error")
+    *earlier, last = env.history(env.a)
+    assert earlier == before
+    assert (last["role"], last["content"], last["turn"]) == ("user", UTT2, resp.json()["turn"])
 
 
 def test_failed_answer_request_leaves_no_history_rows(env, monkeypatch):
@@ -340,18 +340,14 @@ def test_failed_answer_request_leaves_no_history_rows(env, monkeypatch):
     assert IDENTITY_REJECT not in [i["content"] for i in env.history(env.a)]
 
 
-def test_chat_loop_error_swallowed_as_200_still_saves_both_rows(env):
+def test_a_chat_the_ai_could_not_read_keeps_only_what_i_said(env):
     env.app.dependency_overrides[get_proposer] = lambda: _FailingProposer()
 
     resp = send(env.a, UTT2)
 
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["reply"] == routes_module._LOOP_ERROR_REPLY
-    assert [(i["role"], i["content"], i["question_id"]) for i in env.history(env.a)] == [
-        ("user", UTT2, None),
-        ("assistant", routes_module._LOOP_ERROR_REPLY, None),
-    ]
+    assert (resp.status_code, resp.json()["reply"]) == (200, None)
+    (mine,) = env.history(env.a)
+    assert (mine["role"], mine["content"], mine["turn"]["error"]) == ("user", UTT2, "ai_unavailable")
 
 
 def test_answer_loop_error_swallowed_as_200_still_saves_both_rows(env, monkeypatch):

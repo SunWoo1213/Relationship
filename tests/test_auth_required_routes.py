@@ -51,6 +51,7 @@ _EXEMPT = {
 _MUST_REQUIRE_LOGIN = {
     ("POST", "/answers/{question_id}"),
     ("POST", "/chat"),
+    ("GET", "/chat/turns/{key}"),
     ("POST", "/briefings/run"),
     ("GET", "/push/vapid-public-key"),
     ("POST", "/push/subscriptions"),

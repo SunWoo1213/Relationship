@@ -4,6 +4,7 @@ import logging
 from datetime import timedelta
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from app.agent.propose import FakeProposer
@@ -54,13 +55,14 @@ def _ai_failure(step: str) -> dict:
     return {"message": "step_failed", "step": step, "error_type": "JudgeUnavailable", "code": "api_error"}
 
 
-def test_chat_during_an_ai_outage_logs_a_warning(broken_openai, app_and_client, caplog):
+def test_chat_during_an_ai_outage_logs_a_warning(broken_openai, app_and_client, db_session, caplog):
     _app, client = app_and_client
 
     resp = send(client, SECRET)
 
-    assert resp.status_code == 200
-    assert _warnings(caplog) == [_ai_failure("turn")]
+    (turn_id,) = db_session.execute(text("SELECT id FROM turns")).one()
+    assert (resp.status_code, resp.json()["turn"]["status"]) == (200, "failed")
+    assert _warnings(caplog) == [{**_ai_failure("turn"), "turn_id": turn_id, "attempt": 1}]
     assert SECRET not in caplog.text
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 
 import pytest
 from fastapi.testclient import TestClient
@@ -49,7 +50,8 @@ def client(db_session) -> TestClient:
 def test_text_the_database_cannot_store_never_becomes_a_server_error(client, path, body, status, bad):
     content = json.dumps(body(bad))
 
-    resp = client.post(path, content=content, headers={"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json", "Idempotency-Key": str(uuid.uuid4())}
+    resp = client.post(path, content=content, headers=headers)
 
     assert resp.status_code == status
 
