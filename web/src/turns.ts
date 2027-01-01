@@ -7,7 +7,7 @@ export interface SentMessage {
   questionId: number | null
 }
 
-export type Start = 'send' | 'retry'
+export type Start = 'send' | 'ask' | 'retry'
 
 export class NotDelivered extends Error {}
 
@@ -52,7 +52,10 @@ async function ask(sent: SentMessage, afterMs: number, signal: AbortSignal): Pro
   }
 }
 
-async function retry(sent: SentMessage): Promise<TurnReply> {
+async function begin(sent: SentMessage, start: Start, signal: AbortSignal): Promise<TurnReply> {
+  if (start === 'send') return deliver(sent, signal)
+  if (start === 'ask') return { askAgainAfterMs: 0 }
+
   try {
     return await postRetry(sent.key)
   } catch (error) {
@@ -67,7 +70,7 @@ export async function answerTo(
   signal: AbortSignal,
   onAccepted: () => void,
 ): Promise<ChatOut> {
-  let reply = start === 'send' ? await deliver(sent, signal) : await retry(sent)
+  let reply = await begin(sent, start, signal)
   onAccepted()
   while ('askAgainAfterMs' in reply) reply = await ask(sent, reply.askAgainAfterMs, signal)
   return reply.out

@@ -3,7 +3,7 @@
 // 이 파일이 만드는 문장은 아래 NOTICE 의 오류·빈 상태 안내와 링크 글자뿐이다.
 // 대화 기록은 서버가 계정에 묶어 보관한다(P9b) — 마운트 때 `GET /chat/history` 로 불러와 오래된 것 → 최근 순으로 보여 준다.
 // 미답변 칩은 `GET /questions/pending` 이 원천이고, 기록의 질문 줄(question_id)에 같은 번호의 칩을 붙인다.
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from 'react'
 import { SendIcon } from 'lucide-react'
 import { ApiError, getChatHistory, getPendingQuestions, isNoticeRequiredError } from '@/api/client'
 import type { ChatHistoryItemOut, ChatOut, ChatPendingQuestionOut, StoredOut, TurnOut } from '@/api/types'
@@ -81,6 +81,11 @@ function failureOf({ retry_until }: TurnOut): Progress {
   return retry_until !== null && Date.parse(retry_until) > Date.now() ? 'failed' : 'expired'
 }
 
+function progressOf(turn: TurnOut): Progress {
+  if (turn.status === 'done') return 'answered'
+  return turn.status === 'failed' ? failureOf(turn) : 'answering'
+}
+
 function toHistoryMessage(
   item: ChatHistoryItemOut,
   pending: Map<number, ChatPendingQuestionOut>,
@@ -88,11 +93,8 @@ function toHistoryMessage(
   key: number,
 ): Message {
   if (item.role === 'user') {
-    const turn: SentTurn | undefined =
-      item.turn?.status === 'failed'
-        ? { key: item.turn.key, questionId: item.question_id, progress: failureOf(item.turn) }
-        : undefined
-    return { key, role: 'user', text: item.content, turn }
+    const turn = item.turn && { key: item.turn.key, questionId: item.question_id, progress: progressOf(item.turn) }
+    return { key, role: 'user', text: item.content, turn: turn ?? undefined }
   }
   const q = item.question_id === null ? undefined : pending.get(item.question_id)
   if (q && !attached.has(q.question_id)) {
@@ -211,6 +213,7 @@ export default function ChatScreen() {
   const sending = messages.some((m) => m.turn?.progress === 'sending' && m.turn.questionId === null)
   const nextKey = useRef(1)
   const leaving = useRef(new AbortController())
+  const saidHere = useRef(new Set<string>())
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const wasLocked = useRef(noticeLocked)
@@ -233,6 +236,8 @@ export default function ChatScreen() {
     setMessages((prev) => prev.map((m) => (m.turn?.key === turnKey ? { ...m, turn: { ...m.turn, progress } } : m)))
   }, [])
 
+  const resume = useEffectEvent((sent: SentMessage) => void follow(sent, 'ask'))
+
   useEffect(() => {
     const controller = new AbortController()
     leaving.current = controller
@@ -241,9 +246,12 @@ export default function ChatScreen() {
       const pendingList = pending.status === 'fulfilled' ? pending.value : []
       const byId = new Map(pendingList.map((q) => [q.question_id, q]))
       const attached = new Set<number>()
-      const fromHistory = (history.status === 'fulfilled' ? history.value : []).map((item) =>
-        toHistoryMessage(item, byId, attached, newKey()),
-      )
+      const fromHistory = (history.status === 'fulfilled' ? history.value : [])
+        .filter((item, i, all) => {
+          const turn = item.role === 'user' ? item.turn : all[i - 1]?.turn
+          return !turn || !saidHere.current.has(turn.key)
+        })
+        .map((item) => toHistoryMessage(item, byId, attached, newKey()))
       setMessages((prev) => {
         const have = new Set(prev.flatMap((m) => (m.question ? [m.question.id] : [])))
         const restored = pendingList
@@ -252,6 +260,9 @@ export default function ChatScreen() {
         const head = [...restored, ...fromHistory]
         return head.length ? [...head, ...prev] : prev
       })
+      for (const { text, turn } of fromHistory) {
+        if (turn?.progress === 'answering') resume({ key: turn.key, text, questionId: turn.questionId })
+      }
       setHistoryLoaded(true)
       if (history.status === 'rejected') setNotice(NOTICE.historyFailed)
       else if (pending.status === 'rejected') setNotice(NOTICE.restoreFailed)
@@ -286,9 +297,11 @@ export default function ChatScreen() {
       link: hasStored(out.stored),
     }
     setMessages((prev) =>
-      prev.flatMap((m) =>
-        m.turn?.key === turnKey ? [{ ...m, turn: { ...m.turn, progress: 'answered' } }, answer] : [m],
-      ),
+      prev
+        .filter((m) => !answer.question || m.question?.id !== answer.question.id)
+        .flatMap((m) =>
+          m.turn?.key === turnKey ? [{ ...m, turn: { ...m.turn, progress: 'answered' } }, answer] : [m],
+        ),
     )
   }
 
@@ -333,6 +346,7 @@ export default function ChatScreen() {
 
   function say(text: string, questionId: number | null) {
     const sent: SentMessage = { key: crypto.randomUUID(), text, questionId }
+    saidHere.current.add(sent.key)
     setNotice(null)
     setMessages((prev) => [
       ...prev,
