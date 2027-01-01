@@ -6,14 +6,14 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { SendIcon } from 'lucide-react'
 import { ApiError, getChatHistory, getPendingQuestions, isNoticeRequiredError } from '@/api/client'
-import type { ChatHistoryItemOut, ChatOut, ChatPendingQuestionOut, StoredOut } from '@/api/types'
+import type { ChatHistoryItemOut, ChatOut, ChatPendingQuestionOut, StoredOut, TurnOut } from '@/api/types'
 import { useNoticeRequired } from '@/auth'
 import NoticePanel, { NOTICE_LOCK_ID } from '@/components/NoticePanel'
 import { notifyPersonsChanged } from '@/components/PersonsProvider'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { HREF } from '@/routes'
-import { answerTo, NotDelivered, type SentMessage } from '@/turns'
+import { answerTo, NotDelivered, type SentMessage, type Start } from '@/turns'
 
 /** 프론트가 만드는 고정 안내 문장(오류·빈 상태). 서버 메시지가 아니다. */
 export const NOTICE = {
@@ -25,6 +25,8 @@ export const NOTICE = {
   personsLink: '인물 카드 보기',
   answering: '답을 만드는 중',
   notAnswered: '답하지 못했어요',
+  retry: '다시 시도',
+  retryExpired: '답하지 못했어요. 하루가 지나 다시 시도할 수 없으니 새로 보내 주세요.',
   unsent: '보내지 못했어요',
   resend: '다시 보내기',
   tooMany: '앞에 보낸 말에 아직 답하고 있어요. 답이 오면 다시 보내 주세요.',
@@ -43,7 +45,13 @@ interface QuestionState {
   notice: string | null
 }
 
-type Progress = 'sending' | 'unsent' | 'answering' | 'answered' | 'failed'
+type Progress = 'sending' | 'unsent' | 'answering' | 'answered' | 'failed' | 'expired'
+
+const TROUBLE: Partial<Record<Progress, { text: string; again?: { label: string; start: Start } }>> = {
+  unsent: { text: NOTICE.unsent, again: { label: NOTICE.resend, start: 'send' } },
+  failed: { text: NOTICE.notAnswered, again: { label: NOTICE.retry, start: 'retry' } },
+  expired: { text: NOTICE.retryExpired },
+}
 
 interface SentTurn {
   key: string
@@ -69,6 +77,10 @@ function toQuestion(q: ChatPendingQuestionOut): QuestionState {
   return { id: q.question_id, options: q.options, selected: null, closed: false, notice: null }
 }
 
+function failureOf({ retry_until }: TurnOut): Progress {
+  return retry_until !== null && Date.parse(retry_until) > Date.now() ? 'failed' : 'expired'
+}
+
 function toHistoryMessage(
   item: ChatHistoryItemOut,
   pending: Map<number, ChatPendingQuestionOut>,
@@ -78,7 +90,7 @@ function toHistoryMessage(
   if (item.role === 'user') {
     const turn: SentTurn | undefined =
       item.turn?.status === 'failed'
-        ? { key: item.turn.key, questionId: item.question_id, progress: 'failed' }
+        ? { key: item.turn.key, questionId: item.question_id, progress: failureOf(item.turn) }
         : undefined
     return { key, role: 'user', text: item.content, turn }
   }
@@ -105,9 +117,18 @@ function Answering() {
   )
 }
 
-function UserMessage({ message, onResend }: { message: Message; onResend: (sent: SentMessage) => void }) {
+function UserMessage({
+  message,
+  noticeLocked,
+  onAgain,
+}: {
+  message: Message
+  noticeLocked: boolean
+  onAgain: (sent: SentMessage, start: Start) => void
+}) {
   const { key, text, turn } = message
-  const progress = turn?.progress
+  const trouble = turn && TROUBLE[turn.progress]
+  const again = trouble?.again
   return (
     <div className="space-y-1">
       <div className="flex justify-end">
@@ -119,24 +140,22 @@ function UserMessage({ message, onResend }: { message: Message; onResend: (sent:
           {text}
         </div>
       </div>
-      {(progress === 'sending' || progress === 'answering') && <Answering />}
-      {progress === 'failed' && (
-        <p role="status" className="text-right text-sm text-muted-foreground">
-          {NOTICE.notAnswered}
-        </p>
-      )}
-      {turn && progress === 'unsent' && (
+      {(turn?.progress === 'sending' || turn?.progress === 'answering') && <Answering />}
+      {trouble && (
         <div className="flex items-center justify-end gap-2 text-sm text-muted-foreground">
-          <p role="status">{NOTICE.unsent}</p>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            aria-describedby={`message-${key}`}
-            onClick={() => onResend({ key: turn.key, text, questionId: turn.questionId })}
-          >
-            {NOTICE.resend}
-          </Button>
+          <p role="status">{trouble.text}</p>
+          {again && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              aria-describedby={`message-${key}`}
+              disabled={noticeLocked}
+              onClick={() => onAgain({ key: turn.key, text, questionId: turn.questionId }, again.start)}
+            >
+              {again.label}
+            </Button>
+          )}
         </div>
       )}
     </div>
@@ -255,7 +274,7 @@ export default function ChatScreen() {
 
   function showAnswer(turnKey: string, out: ChatOut) {
     if (out.turn.status === 'failed') {
-      setProgress(turnKey, 'failed')
+      setProgress(turnKey, failureOf(out.turn))
       return
     }
     if (out.stored && out.stored.persons > 0) notifyPersonsChanged()
@@ -288,17 +307,28 @@ export default function ChatScreen() {
     else if (!isNoticeRequiredError(error)) setNotice(NOTICE.failed)
   }
 
-  async function deliver(sent: SentMessage) {
+  function keepFailed(sent: SentMessage, error: ApiError) {
+    setProgress(sent.key, error.status === 409 ? 'expired' : 'failed')
+    if (error.status !== 409 && !isNoticeRequiredError(error)) setNotice(NOTICE.failed)
+  }
+
+  async function follow(sent: SentMessage, start: Start) {
     const { signal } = leaving.current
-    setProgress(sent.key, 'sending')
+    setProgress(sent.key, start === 'send' ? 'sending' : 'answering')
     try {
-      showAnswer(sent.key, await answerTo(sent, signal, () => setProgress(sent.key, 'answering')))
+      showAnswer(sent.key, await answerTo(sent, start, signal, () => setProgress(sent.key, 'answering')))
     } catch (error) {
       if (signal.aborted || (error instanceof ApiError && error.status === 401)) return
       if (error instanceof NotDelivered) setProgress(sent.key, 'unsent')
-      else if (error instanceof ApiError) takeBack(sent, error)
-      else throw error
+      else if (!(error instanceof ApiError)) throw error
+      else if (start === 'retry') keepFailed(sent, error)
+      else takeBack(sent, error)
     }
+  }
+
+  function again(sent: SentMessage, start: Start) {
+    setNotice(null)
+    void follow(sent, start)
   }
 
   function say(text: string, questionId: number | null) {
@@ -308,7 +338,7 @@ export default function ChatScreen() {
       ...prev,
       { key: newKey(), role: 'user', text, turn: { key: sent.key, questionId, progress: 'sending' } },
     ])
-    void deliver(sent)
+    void follow(sent, 'send')
   }
 
   function send() {
@@ -350,7 +380,7 @@ export default function ChatScreen() {
         )}
         {messages.map((m) =>
           m.role === 'user' ? (
-            <UserMessage key={m.key} message={m} onResend={(sent) => void deliver(sent)} />
+            <UserMessage key={m.key} message={m} noticeLocked={noticeLocked} onAgain={again} />
           ) : (
             <div key={m.key} data-role="bot" className="max-w-[90%]">
               <p className="whitespace-pre-wrap">{m.text}</p>

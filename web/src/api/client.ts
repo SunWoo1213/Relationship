@@ -152,6 +152,10 @@ export function getTurn(key: string): Promise<TurnReply> {
   return turnReply(`/chat/turns/${key}`)
 }
 
+export function postRetry(key: string): Promise<TurnReply> {
+  return turnReply(`/chat/turns/${key}/retry`, { method: 'POST' })
+}
+
 /** 마운트 때 불러오는 대화 기록 개수 (P9b 결정 I). 서버가 오래된 것 → 최근 순으로 준다. */
 export const CHAT_HISTORY_LIMIT = 50
 

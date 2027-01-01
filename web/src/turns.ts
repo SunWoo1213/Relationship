@@ -1,4 +1,4 @@
-import { ApiError, getTurn, postAnswer, postChat, type TurnReply } from '@/api/client'
+import { ApiError, getTurn, postAnswer, postChat, postRetry, type TurnReply } from '@/api/client'
 import type { ChatOut } from '@/api/types'
 
 export interface SentMessage {
@@ -6,6 +6,8 @@ export interface SentMessage {
   text: string
   questionId: number | null
 }
+
+export type Start = 'send' | 'retry'
 
 export class NotDelivered extends Error {}
 
@@ -50,8 +52,22 @@ async function ask(sent: SentMessage, afterMs: number, signal: AbortSignal): Pro
   }
 }
 
-export async function answerTo(sent: SentMessage, signal: AbortSignal, onAccepted: () => void): Promise<ChatOut> {
-  let reply = await deliver(sent, signal)
+async function retry(sent: SentMessage): Promise<TurnReply> {
+  try {
+    return await postRetry(sent.key)
+  } catch (error) {
+    if (!mayHaveArrived(error)) throw error
+    return { askAgainAfterMs: PAUSES_MS[0] }
+  }
+}
+
+export async function answerTo(
+  sent: SentMessage,
+  start: Start,
+  signal: AbortSignal,
+  onAccepted: () => void,
+): Promise<ChatOut> {
+  let reply = start === 'send' ? await deliver(sent, signal) : await retry(sent)
   onAccepted()
   while ('askAgainAfterMs' in reply) reply = await ask(sent, reply.askAgainAfterMs, signal)
   return reply.out
