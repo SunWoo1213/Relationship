@@ -5,7 +5,6 @@ import type {
   AnswerIn,
   AvailabilityOut,
   SignupIn,
-  AnswerOut,
   BriefingRecordOut,
   BriefingRunIn,
   BriefingRunOut,
@@ -145,10 +144,9 @@ export function getChatHistory(limit: number = CHAT_HISTORY_LIMIT): Promise<Chat
   return apiFetch<ChatHistoryItemOut[]>(`/chat/history?limit=${limit}`)
 }
 
-/** 칩의 글자(= options 의 문자열 그대로)를 답으로 보낸다. */
-export function postAnswer(questionId: number, answer: string): Promise<AnswerOut> {
+export function postAnswer(questionId: number, answer: string, key: string): Promise<ChatOut> {
   const body: AnswerIn = { answer }
-  return apiFetch<AnswerOut>(`/answers/${questionId}`, { method: 'POST', body })
+  return apiFetch<ChatOut>(`/answers/${questionId}`, { method: 'POST', body, headers: { 'Idempotency-Key': key } })
 }
 
 // --- 인물 (GET /persons · /persons/{id} · /events/{id}/raw · /persons/{id}/facts/{fact_id}/sources) ---

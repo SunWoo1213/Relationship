@@ -13,7 +13,7 @@ import {
   postChat,
   ApiError,
 } from '@/api/client'
-import type { ChatHistoryItemOut, ChatPendingQuestionOut, StoredOut } from '@/api/types'
+import type { ChatHistoryItemOut, ChatOut, ChatPendingQuestionOut, StoredOut } from '@/api/types'
 import { useNoticeRequired } from '@/auth'
 import NoticePanel, { NOTICE_LOCK_ID } from '@/components/NoticePanel'
 import { notifyPersonsChanged } from '@/components/PersonsProvider'
@@ -243,6 +243,20 @@ export default function ChatScreen() {
     }
   }
 
+  function showAnswer(out: ChatOut) {
+    if (out.stored && out.stored.persons > 0) notifyPersonsChanged()
+    setMessages((prev) => [
+      ...prev,
+      {
+        key: newKey(),
+        role: 'bot',
+        text: out.reply ?? NOTICE.turnFailed,
+        question: out.pending_question ? toQuestion(out.pending_question) : undefined,
+        link: hasStored(out.stored),
+      },
+    ])
+  }
+
   async function send() {
     const text = draft.trim()
     if (noticeLocked || !text || sending) return
@@ -256,17 +270,7 @@ export default function ChatScreen() {
     try {
       const out = await postChat(text, crypto.randomUUID())
       savedUtterances.current.push(text)
-      if (out.stored && out.stored.persons > 0) notifyPersonsChanged()
-      setMessages((prev) => [
-        ...prev,
-        {
-          key: newKey(),
-          role: 'bot',
-          text: out.reply ?? NOTICE.turnFailed,
-          question: out.pending_question ? toQuestion(out.pending_question) : undefined,
-          link: hasStored(out.stored),
-        },
-      ])
+      showAnswer(out)
     } catch (error) {
       const serverFailed = isServerFailure(error)
       const reply = mayHaveBeenSaved(error) ? await findSavedReply((history) => findSavedUtterance(history, text)) : null
@@ -297,18 +301,7 @@ export default function ChatScreen() {
     patchQuestion(questionId, { selected: option, notice: null })
     setWaiting((n) => n + 1)
     try {
-      const out = await postAnswer(questionId, option)
-      if (out.stored.persons > 0) notifyPersonsChanged()
-      setMessages((prev) => [
-        ...prev,
-        {
-          key: newKey(),
-          role: 'bot',
-          text: out.reply,
-          question: out.pending_question ? toQuestion(out.pending_question) : undefined,
-          link: hasStored(out.stored),
-        },
-      ])
+      showAnswer(await postAnswer(questionId, option, crypto.randomUUID()))
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
         patchQuestion(questionId, { selected: null, closed: true, notice: NOTICE.questionClosed })

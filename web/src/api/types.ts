@@ -97,16 +97,6 @@ export interface AnswerIn {
   answer: string
 }
 
-export interface AnswerOut {
-  question_id: number
-  status: string
-  reply: string
-  stored: StoredOut
-  pending_question: ChatPendingQuestionOut | null
-  stop_reason: string | null
-  trace_ids: number[]
-}
-
 // --- 인물 목록·카드 (GET /persons, GET /persons/{person_id}) ---
 
 export interface PersonListItemOut {
