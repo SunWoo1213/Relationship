@@ -477,7 +477,8 @@ def test_answers_route_with_json_content_type_is_reached_control(app_) -> None:
     (없는 질문이라 404). 위 4xx 가 콘텐츠 타입 때문임을 보인다."""
     client = TestClient(app_, base_url="https://testserver")
     _signup(client, "controluser")
-    resp = client.post("/answers/1", content=_ANSWER_JSON, headers={"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json", "Idempotency-Key": str(uuid.uuid4())}
+    resp = client.post("/answers/1", content=_ANSWER_JSON, headers=headers)
     assert resp.status_code == 404
 
 

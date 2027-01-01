@@ -22,7 +22,7 @@ from app.main import create_app
 from app.outside import MAX_ASKS
 from app.settings import LIMITS
 from tests.auth_helpers import committed_login
-from tests.chat_client import send
+from tests.chat_client import press, send
 from tests.job_helpers import rows
 from tests.live_server import cookie_header, serve
 from tests.test_promotion_after_chat import add_person, meal, propose, update
@@ -106,7 +106,7 @@ def test_a_chip_answer_holds_no_transaction_while_any_ai_call_runs(app, client, 
     seen = []
     ai.during = lambda step: seen.append((step, open_transactions()))
 
-    resp = client.post(f"/answers/{asked['question_id']}", json={"answer": "민수"})
+    resp = press(client, asked["question_id"], "민수")
 
     assert (resp.status_code, resp.json()["stored"]["events"]) == (200, 2)
     assert seen == [("embed", 0), ("embed", 0), ("judge", 0)]
@@ -312,11 +312,9 @@ def test_a_chip_pressed_twice_while_the_ai_thinks_is_saved_once(app, client, ai,
     both_are_asking = threading.Barrier(2)
     ai.during = lambda step: both_are_asking.wait(10) if step == "judge" else None
 
-    def press():
-        return client.post(f"/answers/{asked['question_id']}", json={"answer": "민수"})
-
     with ThreadPoolExecutor(2) as pool:
-        pressed = [future.result(20) for future in [pool.submit(press), pool.submit(press)]]
+        both = [pool.submit(press, client, asked["question_id"], "민수") for _ in range(2)]
+        pressed = [future.result(20) for future in both]
 
     assert sorted(resp.status_code for resp in pressed) == [200, 409]
     (refused,) = [resp for resp in pressed if resp.status_code == 409]

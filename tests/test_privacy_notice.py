@@ -48,7 +48,7 @@ from app.main import create_app
 from app.push.types import FakePushSender
 from app.settings import PRIVACY_NOTICE_VERSION
 from tests.auth_helpers import logged_in_client, make_user
-from tests.chat_client import send
+from tests.chat_client import press, send
 from tests.test_push_wiring import _generate_vapid_key_pair
 
 pytestmark = pytest.mark.dbtest
@@ -374,7 +374,7 @@ def test_unconsented_answers_is_403_then_200_after_notice_accepted(
     _spy_overrides(app_, resolved)
     persons = _count(db_session, Person)
 
-    blocked = client.post(f"/answers/{question_id}", json={"answer": answer})
+    blocked = press(client, question_id, answer)
 
     assert blocked.status_code == 403
     assert blocked.json() == NOTICE_REQUIRED_403
@@ -388,7 +388,7 @@ def test_unconsented_answers_is_403_then_200_after_notice_accepted(
     app_.dependency_overrides[get_proposer] = lambda: FakeProposer(table={utterance: calls})
     app_.dependency_overrides[get_judge] = lambda: FakeJudge(table={})
     app_.dependency_overrides[get_embedder] = lambda: fake_embedder
-    resumed = client.post(f"/answers/{question_id}", json={"answer": answer})
+    resumed = press(client, question_id, answer)
 
     assert resumed.status_code == 200
     assert resumed.json()["status"] == "answered"

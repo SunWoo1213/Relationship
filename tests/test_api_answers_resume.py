@@ -46,7 +46,7 @@ from app.main import create_app
 from app.tools.context import ToolContext
 from app.tools.questions import ask_user
 from tests.auth_helpers import logged_in_client
-from tests.chat_client import send
+from tests.chat_client import press, send
 
 dbtest = pytest.mark.dbtest
 pytestmark = dbtest
@@ -164,7 +164,7 @@ def test_answers_resume_round_trip_creates_person_and_stores_event(
     tag_answer = "친구로 기억할게요"
     assert tag_answer in options
 
-    resp = client.post(f"/answers/{question_id}", json={"answer": tag_answer})
+    resp = press(client, question_id, tag_answer)
 
     assert resp.status_code == 200
     body = resp.json()
@@ -191,7 +191,7 @@ def test_answers_resume_new_person_tag_answer_sets_relation_tag(
         app, client, mention="이모부", session_id="resume-tag-family"
     )
 
-    resp = client.post(f"/answers/{question_id}", json={"answer": "가족으로 기억할게요"})
+    resp = press(client, question_id, "가족으로 기억할게요")
 
     assert resp.status_code == 200
     person = db_session.execute(
@@ -213,10 +213,10 @@ def test_answers_resume_second_submission_returns_409(app_and_client, db_session
     tag_answer = options[0]
     assert tag_answer in NEW_PERSON_TAG_OPTIONS
 
-    resp1 = client.post(f"/answers/{question_id}", json={"answer": tag_answer})
+    resp1 = press(client, question_id, tag_answer)
     assert resp1.status_code == 200
 
-    resp2 = client.post(f"/answers/{question_id}", json={"answer": tag_answer})
+    resp2 = press(client, question_id, tag_answer)
     assert resp2.status_code == 409
     assert resp2.json()["detail"]["code"] == "already_answered"
 
@@ -248,7 +248,7 @@ def test_answers_resume_create_person_only_targets_context_mention(
 
     monkeypatch.setattr(loop_module.app_tools, "create_person", _spy)
 
-    resp = client.post(f"/answers/{question_id}", json={"answer": "친구로 기억할게요"})
+    resp = press(client, question_id, "친구로 기억할게요")
 
     assert resp.status_code == 200
     assert [(kw["display_name"], kw["aliases"]) for _, kw in calls_seen] == [("민수", ["민수"])] * len(calls_seen)
@@ -272,7 +272,7 @@ def test_answers_resume_new_person_reject_creates_nothing(
     persons_before = _count(db_session, Person)
     events_before = _count(db_session, Event)
 
-    resp = client.post(f"/answers/{question_id}", json={"answer": "아니요"})
+    resp = press(client, question_id, "아니요")
 
     assert resp.status_code == 200
     body = resp.json()
@@ -303,7 +303,7 @@ def test_answers_resume_expired_question_returns_409(app_and_client, db_session)
     row.created_at = datetime.now(timezone.utc) - timedelta(hours=25)
     db_session.flush()
 
-    resp = client.post(f"/answers/{asked.question_id}", json={"answer": "내일 저녁 7시"})
+    resp = press(client, asked.question_id, "내일 저녁 7시")
 
     assert resp.status_code == 409
     assert resp.json()["detail"]["code"] == "expired"
@@ -354,7 +354,7 @@ def test_answers_resume_second_mention_asks_new_question_first_stays_answered(
     q1 = body1["pending_question"]["question_id"]
     assert "김민수" in body1["pending_question"]["options"]
 
-    resp2 = client.post(f"/answers/{q1}", json={"answer": "김민수"})
+    resp2 = press(client, q1, "김민수")
 
     assert resp2.status_code == 200
     body2 = resp2.json()
@@ -397,7 +397,7 @@ def test_answers_resume_identity_answer_leads_to_schedule_question(
     assert body1["pending_question"]["kind"] == "identity"
     q1 = body1["pending_question"]["question_id"]
 
-    resp2 = client.post(f"/answers/{q1}", json={"answer": "김민수"})
+    resp2 = press(client, q1, "김민수")
 
     assert resp2.status_code == 200
     body2 = resp2.json()
@@ -431,7 +431,7 @@ def test_answers_resume_schedule_answer_stores_scheduled_time(
     question_id, options_map = _make_schedule_question(db_session, ctx, person=person)
     label, iso = next(iter(options_map.items()))
 
-    resp = client.post(f"/answers/{question_id}", json={"answer": label})
+    resp = press(client, question_id, label)
 
     assert resp.status_code == 200
     body = resp.json()
@@ -460,7 +460,7 @@ def test_answers_resume_schedule_unknown_answer_stores_nothing(
     )
     question_id, _ = _make_schedule_question(db_session, ctx, person=person)
 
-    resp = client.post(f"/answers/{question_id}", json={"answer": SCHEDULE_UNKNOWN_OPTION})
+    resp = press(client, question_id, SCHEDULE_UNKNOWN_OPTION)
 
     assert resp.status_code == 200
     body = resp.json()
@@ -484,7 +484,7 @@ def test_answers_resume_new_person_alias_embedding(app_and_client, db_session, f
         app, client, mention="채원", session_id="resume-alias-embedding"
     )
 
-    resp = client.post(f"/answers/{question_id}", json={"answer": "친구로 기억할게요"})
+    resp = press(client, question_id, "친구로 기억할게요")
     assert resp.status_code == 200
 
     person = db_session.execute(select(Person).where(Person.display_name == "채원")).scalar_one()
@@ -539,7 +539,7 @@ def _reject_identity(app_and_client, db_session, fake_embedder, session_id: str)
     q1 = _start_identity_question(app, client, db_session, fake_embedder, session_id=session_id)
     persons_before = _count(db_session, Person)
     events_before = _count(db_session, Event)
-    resp = client.post(f"/answers/{q1}", json={"answer": _IDENTITY_REJECT})
+    resp = press(client, q1, _IDENTITY_REJECT)
     return client, q1, resp, persons_before, events_before
 
 
@@ -611,7 +611,7 @@ def test_answers_resume_identity_reject_then_tag_creates_person_and_event_fix035
     )
     q2 = resp.json()["pending_question"]["question_id"]
 
-    resp2 = client.post(f"/answers/{q2}", json={"answer": "직장으로 기억할게요"})
+    resp2 = press(client, q2, "직장으로 기억할게요")
 
     assert resp2.status_code == 200
     body2 = resp2.json()
@@ -635,7 +635,7 @@ def test_answers_resume_identity_reject_then_no_creates_nothing_fix035(
     )
     q2 = resp.json()["pending_question"]["question_id"]
 
-    resp2 = client.post(f"/answers/{q2}", json={"answer": "아니요"})
+    resp2 = press(client, q2, "아니요")
 
     assert resp2.status_code == 200
     body2 = resp2.json()
@@ -669,12 +669,12 @@ def test_answers_resume_identity_reject_then_tag_keeps_hierarchy_hint_fix035(
         session_id="resume-fix035-hint",
         extra_calls=[hint_call],
     )
-    resp = client.post(f"/answers/{q1}", json={"answer": _IDENTITY_REJECT})
+    resp = press(client, q1, _IDENTITY_REJECT)
     assert resp.status_code == 200
     q2 = resp.json()["pending_question"]["question_id"]
     assert db_session.get(PendingQuestion, q2).context["resume"]["hints"]["hierarchy"] == "상"
 
-    resp2 = client.post(f"/answers/{q2}", json={"answer": "직장으로 기억할게요"})
+    resp2 = press(client, q2, "직장으로 기억할게요")
 
     assert resp2.status_code == 200
     person = db_session.execute(select(Person).where(Person.display_name == "팀장")).scalar_one()

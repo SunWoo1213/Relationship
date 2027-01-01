@@ -34,7 +34,7 @@ from app.er.judge import FakeJudge
 from app.main import create_app
 from app.tools.types import PersonNotFound
 from tests.auth_helpers import logged_in_client
-from tests.chat_client import send
+from tests.chat_client import press, send
 
 pytestmark = pytest.mark.dbtest
 
@@ -253,7 +253,7 @@ def test_chat_query_identity_asks_then_answer_stored_zero_no_writes(
     assert "김민수" in body["pending_question"]["options"]
     before = _counts(db_session)
 
-    resp = client.post(f"/answers/{qid}", json={"answer": "김민수"})
+    resp = press(client, qid, "김민수")
 
     assert resp.status_code == 200
     out = resp.json()
@@ -288,8 +288,8 @@ def test_chat_query_identity_second_answer_returns_409(app_and_client, db_sessio
     )
     qid = body["pending_question"]["question_id"]
 
-    first = client.post(f"/answers/{qid}", json={"answer": "김민수"})
-    second = client.post(f"/answers/{qid}", json={"answer": "김민수"})
+    first = press(client, qid, "김민수")
+    second = press(client, qid, "김민수")
 
     assert first.status_code == 200
     assert second.status_code == 409
@@ -407,7 +407,7 @@ def test_chat_query_resume_person_deleted_says_no_record_stored_zero(
         get_person_card(db_session, "local", a.id, datetime.now(timezone.utc))
     before = _counts(db_session)
 
-    resp = client.post(f"/answers/{qid}", json={"answer": "김민수"})
+    resp = press(client, qid, "김민수")
 
     assert resp.status_code == 200
     out = resp.json()

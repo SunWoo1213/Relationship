@@ -12,7 +12,7 @@ from app.db.models import Event, PendingQuestion, Person, PersonAlias
 from app.er.types import Judgement
 from app.main import create_app
 from tests.auth_helpers import logged_in_client
-from tests.chat_client import send
+from tests.chat_client import press, send
 
 pytestmark = pytest.mark.dbtest
 
@@ -95,7 +95,7 @@ def _say(client, utterance: str) -> dict:
 
 
 def _answer(client, question: dict, answer: str) -> dict:
-    resp = client.post(f"/answers/{question['question_id']}", json={"answer": answer})
+    resp = press(client, question["question_id"], answer)
     assert resp.status_code == 200
     return resp.json()
 

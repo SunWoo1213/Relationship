@@ -49,6 +49,7 @@ from app.tools.context import ToolContext
 from app.tools.questions import answer_question, ask_user
 from app.tools.types import QuestionNotAnswerable
 from tests.auth_helpers import committed_login
+from tests.chat_client import press
 
 dbtest = pytest.mark.dbtest
 pytestmark = dbtest
@@ -284,9 +285,7 @@ def test_post_answers_concurrent_requests_exactly_one_resume(db_engine, monkeypa
 
         def _post(label: str) -> None:
             try:
-                responses[label] = client.post(
-                    f"/answers/{question_id}", json={"answer": _SCHEDULE_LABEL}
-                )
+                responses[label] = press(client, question_id, _SCHEDULE_LABEL)
             except Exception as exc:  # noqa: BLE001 -- 스레드 경계로 예외를 넘긴다
                 errors[label] = exc
 

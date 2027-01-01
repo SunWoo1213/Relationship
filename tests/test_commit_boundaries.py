@@ -61,7 +61,7 @@ from app.er.judge import FakeJudge
 from app.main import create_app
 from app.tools.context import ToolContext
 from tests.auth_helpers import committed_login
-from tests.chat_client import send
+from tests.chat_client import press, send
 
 pytestmark = pytest.mark.dbtest
 
@@ -324,7 +324,7 @@ def test_answers_resume_real_commit_persists_answer_and_resume_result(
         tag_answer = "친구로 기억할게요"
         assert tag_answer in body1["pending_question"]["options"]
 
-        resp2 = client.post(f"/answers/{question_id}", json={"answer": tag_answer})
+        resp2 = press(client, question_id, tag_answer)
         assert resp2.status_code == 200
         body2 = resp2.json()
         assert body2["status"] == "answered"

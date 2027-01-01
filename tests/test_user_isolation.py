@@ -62,7 +62,7 @@ from app.tools import add_event, add_schedule, answer_question, get_briefing, up
 from app.tools.context import ToolContext
 from app.tools.types import PersonNotFound, QuestionNotFound
 from tests.auth_helpers import logged_in_client, make_ctx, make_user
-from tests.chat_client import send
+from tests.chat_client import press, send
 
 pytestmark = pytest.mark.dbtest
 
@@ -386,8 +386,8 @@ def test_answering_other_users_question_is_404_no_change_no_resume(world, monkey
     before = _counts(world.db)
     q = world.b_question
 
-    resp = world.client_a.post(f"/answers/{q.id}", json={"answer": "예"})
-    missing = world.client_a.post(f"/answers/{MISSING}", json={"answer": "예"})
+    resp = press(world.client_a, q.id, "예")
+    missing = press(world.client_a, MISSING, "예")
 
     assert resp.status_code == 404
     assert resp.json() == NOT_FOUND
@@ -403,7 +403,7 @@ def test_answering_question_in_my_chatroom_but_owned_by_other_is_404(world, monk
     """세션 이름만 내 채팅방(`chat:A`)이고 소유가 B 인 질문 — 소유(user_id) 조건이 걸려야 막힌다."""
     calls = _spy_resume(monkeypatch)
     q = world._question(B_ID, f"chat:{A_ID}")
-    resp = world.client_a.post(f"/answers/{q.id}", json={"answer": "예"})
+    resp = press(world.client_a, q.id, "예")
     assert resp.status_code == 404
     world.db.refresh(q)
     assert (q.answer, q.answered_at) == (None, None)
@@ -470,15 +470,13 @@ def test_my_own_question_flow_still_works_and_creates_my_person(world, monkeypat
 
     # A·B 는 이 질문에 답할 수 없다(소유 검사) -- 재개 0.
     for other_client in (world.client_a, world.client_b):
-        other = other_client.post(
-            f"/answers/{pq['question_id']}", json={"answer": "친구로 기억할게요"}
-        )
+        other = press(other_client, pq["question_id"], "친구로 기억할게요")
         assert other.status_code == 404
     assert calls["n"] == 0
     world.db.refresh(row)
     assert (row.answer, row.answered_at) == (None, None)
 
-    r2 = client_c.post(f"/answers/{pq['question_id']}", json={"answer": "친구로 기억할게요"})
+    r2 = press(client_c, pq["question_id"], "친구로 기억할게요")
     assert r2.status_code == 200
     assert r2.json()["stored"] == {"persons": 1, "events": 1, "schedules": 0}
     resumed = select(func.count()).select_from(AgentTrace).where(
@@ -683,7 +681,7 @@ def test_resume_context_pointing_at_other_users_person_changes_nothing(world, ca
     world.db.flush()
     before = _b_state(world)
 
-    resp = world.client_a.post(f"/answers/{q.id}", json={"answer": answer})
+    resp = press(world.client_a, q.id, answer)
 
     # R-11 -- 질문이 다른 이유로 404 가 되어 재개가 돌지 않은 채 통과하지 못하게 200 으로 고정한다.
     assert resp.status_code == 200

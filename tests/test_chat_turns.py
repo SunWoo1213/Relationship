@@ -14,7 +14,7 @@ from app.db.session import SessionLocal
 from app.er.types import JudgeUnavailable
 from app.tools.types import InvalidValue
 from tests.auth_helpers import committed_login
-from tests.chat_client import send
+from tests.chat_client import press, send
 from tests.job_helpers import rows
 from tests.live_server import cookie_header, serve
 from tests.test_promotion_after_chat import meal, propose, wait_until
@@ -277,7 +277,7 @@ def test_the_question_of_a_finished_turn_shows_whether_it_is_still_open(app, cli
     key = uuid.uuid4()
     asked = send(client, "하준이랑 먹었어", key).json()["pending_question"]
 
-    client.post(f"/answers/{asked['question_id']}", json={"answer": "민수"})
+    press(client, asked["question_id"], "민수")
     again = send(client, "하준이랑 먹었어", key).json()["pending_question"]
 
     assert asked["status"] == "pending"

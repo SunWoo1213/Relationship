@@ -27,7 +27,7 @@ from app.er.judge import FakeJudge
 from app.er.types import JudgeUnavailable
 from app.main import create_app
 from tests.auth_helpers import logged_in_client
-from tests.chat_client import send
+from tests.chat_client import press, send
 
 pytestmark = pytest.mark.dbtest
 
@@ -113,7 +113,7 @@ def _run_flow(env):
     assert r1.status_code == 200
     q1 = r1.json()["pending_question"]
     assert q1 is not None and q1["kind"] == "identity"  # 헛돎 방지 -- 원하는 경로를 탔다
-    r2 = env.a.post(f"/answers/{q1['question_id']}", json={"answer": IDENTITY_REJECT})
+    r2 = press(env.a, q1["question_id"], IDENTITY_REJECT)
     assert r2.status_code == 200
     q2 = r2.json()["pending_question"]
     assert q2 is not None and q2["kind"] == "new_person"
@@ -264,7 +264,7 @@ def test_answering_other_users_question_is_404_and_saves_nothing_for_either(env)
     qid = r1.json()["pending_question"]["question_id"]
     a_before, b_before = env.count(A_ID), env.count(B_ID)
 
-    other = env.b.post(f"/answers/{qid}", json={"answer": IDENTITY_REJECT})
+    other = press(env.b, qid, IDENTITY_REJECT)
 
     assert other.status_code == 404
     assert (env.count(A_ID), env.count(B_ID)) == (a_before, b_before)
@@ -333,7 +333,7 @@ def test_failed_answer_request_leaves_no_history_rows(env, monkeypatch):
 
     monkeypatch.setattr(routes_module, "resume_turn", boom)
 
-    resp = env.a.post(f"/answers/{qid}", json={"answer": IDENTITY_REJECT})
+    resp = press(env.a, qid, IDENTITY_REJECT)
 
     assert resp.status_code == 500
     assert env.count(A_ID) == 2
@@ -359,7 +359,7 @@ def test_answer_loop_error_swallowed_as_200_still_saves_both_rows(env, monkeypat
 
     monkeypatch.setattr(routes_module, "resume_turn", unavailable)
 
-    resp = env.a.post(f"/answers/{qid}", json={"answer": IDENTITY_REJECT})
+    resp = press(env.a, qid, IDENTITY_REJECT)
 
     assert resp.status_code == 200
     assert resp.json()["reply"] == routes_module._LOOP_ERROR_REPLY
@@ -375,12 +375,12 @@ def test_second_answer_409_leaves_history_rows_unchanged(env):
     """U4 R-1 -- 이미 답한 질문에 다시 답하면 409 이고 기록은 4행 그대로(두 번째 답이 안 쌓인다)."""
     r1 = send(env.a, UTT1)
     qid = r1.json()["pending_question"]["question_id"]
-    r2 = env.a.post(f"/answers/{qid}", json={"answer": IDENTITY_REJECT})
+    r2 = press(env.a, qid, IDENTITY_REJECT)
     assert r2.status_code == 200
     before = env.history(env.a)
     assert len(before) == 4
 
-    again = env.a.post(f"/answers/{qid}", json={"answer": IDENTITY_REJECT})
+    again = press(env.a, qid, IDENTITY_REJECT)
 
     assert again.status_code == 409
     assert again.json()["detail"]["code"] == "already_answered"

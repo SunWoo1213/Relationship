@@ -12,6 +12,7 @@ U1 의 롤백 픽스처(`db_session`)를 그대로 주입한다(결정 13) -- �
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -26,6 +27,7 @@ from app.main import create_app
 from app.tools.context import ToolContext
 from app.tools.questions import ask_user
 from tests.auth_helpers import logged_in_client
+from tests.chat_client import press
 
 #: 모듈 전체가 아니라 `db_session`/`client` 픽스처를 실제로 쓰는 테스트에만
 #: 붙인다(conftest.py 지시 -- 마커만 붙고 픽스처를 안 쓰면 "DB 없이도
@@ -189,7 +191,7 @@ def test_answer_success_saves_row_same_transaction(client: TestClient, db_sessio
         context={},
     )
 
-    resp = client.post(f"/answers/{asked.question_id}", json={"answer": "예"})
+    resp = press(client, asked.question_id, "예")
 
     assert resp.status_code == 200
     body = resp.json()
@@ -226,7 +228,7 @@ def test_answer_success_saves_row_same_transaction(client: TestClient, db_sessio
 
 @dbtest
 def test_answer_nonexistent_id_returns_404(client: TestClient) -> None:
-    resp = client.post("/answers/999999999", json={"answer": "예"})
+    resp = press(client, 999999999, "예")
 
     assert resp.status_code == 404
     assert resp.json() == {"detail": {"code": "not_found"}}
@@ -241,7 +243,7 @@ def test_answer_already_answered_returns_409(client: TestClient, db_session) -> 
         answered_at=_BASE_TIME + timedelta(minutes=5),
     )
 
-    resp = client.post(f"/answers/{row.id}", json={"answer": "아니오"})
+    resp = press(client, row.id, "아니오")
 
     assert resp.status_code == 409
     body = resp.json()
@@ -261,7 +263,7 @@ def test_answer_expired_returns_409_and_answered_at_stays_null(
     row.created_at = datetime.now(timezone.utc) - timedelta(hours=25)
     db_session.flush()
 
-    resp = client.post(f"/answers/{row.id}", json={"answer": "예"})
+    resp = press(client, row.id, "예")
 
     assert resp.status_code == 409
     assert resp.json()["detail"]["code"] == "expired"
@@ -279,7 +281,7 @@ def test_answer_option_outside_stored_options_returns_422(
 ) -> None:
     row = _make_question_row(db_session, created_at=datetime.now(timezone.utc))
 
-    resp = client.post(f"/answers/{row.id}", json={"answer": "전혀 다른 답"})
+    resp = press(client, row.id, "전혀 다른 답")
 
     assert resp.status_code == 422
     assert resp.json() == {"detail": {"code": "invalid_value"}}
@@ -291,7 +293,7 @@ def test_answer_missing_body_field_returns_422_fastapi_default(
 ) -> None:
     row = _make_question_row(db_session, created_at=datetime.now(timezone.utc))
 
-    resp = client.post(f"/answers/{row.id}", json={})
+    resp = client.post(f"/answers/{row.id}", json={}, headers={"Idempotency-Key": str(uuid.uuid4())})
 
     assert resp.status_code == 422
 
@@ -302,7 +304,7 @@ def test_answer_malformed_body_returns_422_fastapi_default(
 ) -> None:
     row = _make_question_row(db_session, created_at=datetime.now(timezone.utc))
 
-    resp = client.post(f"/answers/{row.id}", json={"answer": 12345})
+    resp = press(client, row.id, 12345)
 
     assert resp.status_code == 422
 
