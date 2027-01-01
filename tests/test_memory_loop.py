@@ -1,16 +1,3 @@
-"""Refs: P6-memory S3.5 R8 R11 원칙9 -- U6 루프 연결
-(`app/agent/loop.py::_record()` -> `app/memory/hooks.py::after_record()`)
-테스트.
-
-01-plan 판정 표 9·16·17·18행 + 위임 프롬프트가 요구한 추가 케이스(추출기
-지연 해소·`event_person_ids` 산출)를 검증한다. `FakeProposer`/`FakeJudge`
-(네트워크 0)와 `FakeFactExtractor`(결정 D-3, 표 기반·결정적)로만 돌아
-실 키·네트워크가 없다(원칙8) -- 트리거가 안 걸리는 대부분의 시나리오는
-추출기 자체를 만들지 않으므로(★ R-10 해소) 환경변수도 필요 없다. 실
-PostgreSQL(로컬, `POSTGRES_PORT` 기본 5433) + 롤백 픽스처(`db_session`,
-`dbtest` 마커)를 쓴다(`tests/test_memory_promote.py`/`test_agent_loop.py`
-와 같은 관례)."""
-
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -25,11 +12,12 @@ from app.agent.loop import ResolveOutcome, resume_turn, run_turn
 from app.agent.propose import FakeProposer
 from app.agent.types import Proposal, ToolCallProposal
 from app.settings import LOOP_MAX_RESUME_BYTES
-from app.api.deps import get_embedder, get_fact_extractor, get_judge, get_proposer, get_session, load_resume_input
-from app.db.models import ALIAS_SOURCES, AgentTrace, Event, FactSource, Person, PersonAlias, PersonFact
+from app.api.deps import get_embedder, get_judge, get_proposer, get_session, load_resume_input
+from app.db.models import ALIAS_SOURCES, AgentTrace, Event, FactSource, Job, Person, PersonAlias, PersonFact
 from app.er.judge import FakeJudge
 from app.main import create_app
 from app.memory.extract import FakeFactExtractor
+from app.memory.promote import promote_person
 from app.tools.context import ToolContext
 from app.tools.questions import answer_question
 from tests.auth_helpers import logged_in_client
@@ -108,6 +96,14 @@ def _trace_rows(db_session, session_id: str, step: str) -> list[AgentTrace]:
     )
 
 
+def _jobs(db_session, person: Person) -> list[str]:
+    return list(db_session.execute(select(Job.status).where(Job.person_id == person.id)).scalars())
+
+
+def _fail(*args):
+    raise ValueError("오늘 민수랑 또 싸웠어")
+
+
 def _pattern_fact(db_session, person_id: int, event_type: str) -> PersonFact | None:
     return db_session.execute(
         select(PersonFact)
@@ -122,7 +118,7 @@ def _pattern_fact(db_session, person_id: int, event_type: str) -> PersonFact | N
 
 
 @dbtest
-def test_pattern_only_turn_never_calls_extractor_and_has_zero_tokens(db_session, fake_embedder):
+def test_pattern_only_turn_queues_no_promotion_and_has_zero_tokens(db_session, fake_embedder):
     session_id = "loop-u6-pattern-only"
     person = _make_person(db_session, display_name="민수")
     _add_alias(db_session, person, "민수", embedding=fake_embedder(["민수"])[0])
@@ -133,27 +129,21 @@ def test_pattern_only_turn_never_calls_extractor_and_has_zero_tokens(db_session,
 
     ctx = _ctx(db_session, session_id=session_id, embedder=fake_embedder)
     utterance = "오늘 민수랑 또 싸웠어"
-    extractor = FakeFactExtractor()
 
     result = run_turn(
         ctx,
         utterance,
         proposer=FakeProposer(table={utterance: [_add_event_call("민수")]}),
         judge=FakeJudge(table={person.id: 0.95}),
-        extractor=extractor,
     )
 
     assert result.stored.events == 1
-    assert extractor.call_count == 0  # 미승격 3건 < 5 -- 승격 트리거 없음
+    assert _jobs(db_session, person) == []
 
     pattern_rows = _trace_rows(db_session, session_id, "memory_pattern")
     assert len(pattern_rows) == 1
     assert pattern_rows[0].tokens_in == 0
     assert pattern_rows[0].tokens_out == 0
-
-    promote_rows = _trace_rows(db_session, session_id, "memory_promote")
-    assert len(promote_rows) == 1
-    assert promote_rows[0].output["considered_event_ids"] == []  # 미달 행
 
     fact = _pattern_fact(db_session, person.id, "conflict")
     assert fact is not None
@@ -166,9 +156,10 @@ def test_pattern_only_turn_never_calls_extractor_and_has_zero_tokens(db_session,
 
 
 @dbtest
-def test_extractor_failure_is_isolated_event_survives_and_memory_error_is_recorded(
-    db_session, fake_embedder
+def test_memory_step_failure_is_isolated_event_survives_and_memory_error_is_recorded(
+    db_session, fake_embedder, monkeypatch
 ):
+    monkeypatch.setattr(hooks_module, "add_promotion", _fail)
     session_id = "loop-u6-promote-fail"
     person = _make_person(db_session, display_name="민수")
     _add_alias(db_session, person, "민수", embedding=fake_embedder(["민수"])[0])
@@ -183,18 +174,14 @@ def test_extractor_failure_is_isolated_event_survives_and_memory_error_is_record
         utterance,
         proposer=FakeProposer(table={utterance: [_add_event_call("민수")]}),
         judge=FakeJudge(table={person.id: 0.95}),
-        extractor=FakeFactExtractor(fail="timeout"),
     )
 
-    # 턴 응답은 정상 -- 예외가 이 함수까지 올라오지 않는다.
     assert result.stored.events == 1
     assert result.pending_question is None
 
     events = db_session.execute(select(Event).where(Event.person_id == person.id)).scalars().all()
-    assert len(events) == 5  # 미리 4건 + 이번 턴 1건, 전부 저장 유지
+    assert len(events) == 5
 
-    # 패턴(먼저 도는 단계)도 승격 실패와 같은 세이브포인트에서 함께
-    # 롤백되므로 사실이 하나도 남지 않는다(01-plan 72행 "전체를 감싼다").
     facts = db_session.execute(select(PersonFact).where(PersonFact.person_id == person.id)).scalars().all()
     assert facts == []
 
@@ -203,31 +190,24 @@ def test_extractor_failure_is_isolated_event_survives_and_memory_error_is_record
     assert error_rows[0].output == {
         "person_id": person.id,
         "stage": "promote",
-        "error": "JudgeUnavailable",
-        "message": "timeout",
+        "error": "ValueError",
     }
 
-    # 롤백된 memory_pattern/memory_promote 중간 trace 는 남지 않는다.
     assert _trace_rows(db_session, session_id, "memory_pattern") == []
     assert _trace_rows(db_session, session_id, "memory_promote") == []
-
-
-class _LeakyExtractor:
-    def extract(self, person, existing_facts, events):
-        raise ValueError("오늘 민수랑 또 싸웠어")
+    assert _jobs(db_session, person) == []
 
 
 @dbtest
-def test_memory_error_keeps_only_the_class_name_for_other_exceptions(db_session):
+def test_memory_error_keeps_only_the_class_name_for_other_exceptions(db_session, monkeypatch):
     person = _make_person(db_session, display_name="민수")
-    for _ in range(5):
-        _add_event(db_session, person)
+    monkeypatch.setattr(hooks_module, "detect_patterns", _fail)
     ctx = _ctx(db_session, session_id="loop-u6-leaky")
 
-    hooks_module.after_record(ctx, [person.id], _LeakyExtractor())
+    hooks_module.after_record(ctx, [person.id])
 
     error_rows = _trace_rows(db_session, "loop-u6-leaky", "memory_error")
-    assert error_rows[0].output == {"person_id": person.id, "stage": "promote", "error": "ValueError"}
+    assert error_rows[0].output == {"person_id": person.id, "stage": "pattern", "error": "ValueError"}
 
 
 # ---------------------------------------------------------------------------
@@ -286,15 +266,9 @@ def test_resume_turn_after_identity_answer_reaches_pattern_threshold(db_session,
 
 @pytest.fixture()
 def app_and_client(db_session, fake_embedder):
-    """U1 롤백 세션을 `get_session` 자리에 주입한 `(app, client)` 쌍
-    (P2 결정 13, `tests/test_api_chat.py` 와 같은 관례). `get_fact_extractor`
-    도 `FakeFactExtractor()` 로 오버라이드한다 -- 운영 기본값(`None`)은
-    `_LazyFactExtractor` 를 거치므로, 이 픽스처는 "가짜 추출기가 이미
-    주입된 경로" 자체를 확인하는 데 쓴다(판정 표 18행 "가짜 추출기")."""
     app = create_app()
     app.dependency_overrides[get_session] = lambda: db_session
     app.dependency_overrides[get_embedder] = lambda: fake_embedder
-    app.dependency_overrides[get_fact_extractor] = lambda: FakeFactExtractor()
     return app, logged_in_client(app, db_session)
 
 
@@ -326,34 +300,18 @@ def test_api_chat_three_turns_creates_pattern_fact_with_three_links(
     assert len(links) == 3
 
 
-# ---------------------------------------------------------------------------
-# 추출기 지연 해소 -- 트리거가 안 걸리면 extractor_from_env() 가 안 불린다
-# (★ R-10 해소의 근거를 고정한다)
-# ---------------------------------------------------------------------------
-
-
 @dbtest
-def test_after_record_does_not_resolve_extractor_from_env_when_trigger_not_met(
-    db_session, monkeypatch
-):
-    def _boom(env=None):
-        raise AssertionError("extractor_from_env() 는 트리거 미달일 때 불려서는 안 된다")
-
-    monkeypatch.setattr(hooks_module, "extractor_from_env", _boom)
-
+@pytest.mark.parametrize("events, queued", [(4, []), (5, ["queued"])])
+def test_after_record_queues_a_promotion_from_the_fifth_event(db_session, events, queued):
     person = _make_person(db_session, display_name="민수")
-    _add_event(db_session, person, event_type="personal_share")  # 1건 -- 5 미만
+    for _ in range(events):
+        _add_event(db_session, person, event_type="personal_share")
+    ctx = _ctx(db_session, session_id="loop-u6-queue")
 
-    ctx = _ctx(db_session, session_id="loop-u6-lazy-extractor")
+    hooks_module.after_record(ctx, [person.id])
 
-    # extractor=None -- after_record 가 _LazyFactExtractor 로 감싸지만
-    # promote_person 이 트리거 미달로 extract() 를 아예 부르지 않으므로
-    # _boom() 도 불리지 않는다(예외 없이 끝나야 한다).
-    hooks_module.after_record(ctx, [person.id], None)
-
-    promote_rows = _trace_rows(db_session, "loop-u6-lazy-extractor", "memory_promote")
-    assert len(promote_rows) == 1
-    assert promote_rows[0].output["considered_event_ids"] == []
+    assert _jobs(db_session, person) == queued
+    assert _trace_rows(db_session, "loop-u6-queue", "memory_promote") == []
 
 
 # ---------------------------------------------------------------------------
@@ -424,12 +382,7 @@ def _direct_link_rows(db_session, session_id: str) -> list[AgentTrace]:
     ]
 
 
-def _run_record_and_after_record(ctx, proposal, outcome, utterance, *, extractor=None):
-    """`_record()` 가 하는 일(게이트 -> `_record_impl` -> `after_record`)
-    을 손으로 재현한다 -- `loop_record` trace 자체는 이 테스트들의
-    관심사가 아니므로 `@traced` 로 감싸지 않고 `_record_impl` 을 직접
-    부른다(위 절 관례와 같은 이유)."""
-
+def _run_record_and_after_record(ctx, proposal, outcome, utterance):
     verdict = gate_check(proposal)
     record = loop_module._record_impl(
         ctx, proposal, verdict, outcome, utterance, resume_byte_limit=LOOP_MAX_RESUME_BYTES
@@ -437,7 +390,6 @@ def _run_record_and_after_record(ctx, proposal, outcome, utterance, *, extractor
     hooks_module.after_record(
         ctx,
         record.event_person_ids,
-        extractor if extractor is not None else FakeFactExtractor(),
         fact_keys_by_person=record.fact_keys_by_person,
         event_ids_by_person=record.event_ids_by_person,
     )
@@ -651,16 +603,6 @@ def test_direct_fact_failed_update_person_call_is_not_collected(db_session):
 
 @dbtest
 def test_direct_fact_link_does_not_disturb_promotion_links_in_same_turn(db_session):
-    """승격 사실 링크 불변 -- 같은 턴에 승격도 일어났다면 U5 가 만든
-    링크가 U7 때문에 바뀌지 않는다. 미승격 이벤트 4건 + 이번 턴 1건으로
-    승격 트리거(`MEMORY_PROMOTE_MIN_EVENTS`, 기본 5)를 채우고, 같은 턴에
-    자유 키("연락처")로 직접 사실도 함께 쓴다 -- 두 경로는 서로 다른 키를
-    쓰므로(승격은 `FACT_KEYS` 9종, 직접 사실은 자유 키) 겹치지 않는다.
-    가짜 추출기의 근거는 **기존** 이벤트(id 재사용 없이, 사후에 실제
-    id 를 알아낸다 -- DB 시퀀스는 테스트 사이에 리셋되지 않으므로 id 를
-    미리 고정하지 않는다) 하나만 가리키게 해, 이번 턴 새 이벤트(직접
-    사실의 근거)와 절대 겹치지 않게 한다."""
-
     session_id = "loop-u7-direct-with-promotion"
     person = _make_person(db_session, display_name="민수")
     ctx = _ctx(db_session, session_id=session_id)
@@ -679,10 +621,6 @@ def test_direct_fact_link_does_not_disturb_promotion_links_in_same_turn(db_sessi
     )
     outcome = ResolveOutcome(person_ids={"민수": person.id}, stopped=False)
 
-    # 승격 배치(오래된 순 5건)는 이번 턴 새 이벤트까지 포함해야 트리거가
-    # 걸린다 -- 가짜 추출기의 table 키는 그 5건 id 집합과 정확히 같아야
-    # 하므로, _record_impl 을 먼저 불러 실제 새 이벤트 id 를 얻은 뒤 표를
-    # 마저 채운다.
     verdict = gate_check(proposal)
     record = loop_module._record_impl(
         ctx, proposal, verdict, outcome, "발화", resume_byte_limit=LOOP_MAX_RESUME_BYTES
@@ -695,10 +633,10 @@ def test_direct_fact_link_does_not_disturb_promotion_links_in_same_turn(db_sessi
     hooks_module.after_record(
         ctx,
         record.event_person_ids,
-        extractor,
         fact_keys_by_person=record.fact_keys_by_person,
         event_ids_by_person=record.event_ids_by_person,
     )
+    promote_person(ctx, person.id, extractor)
 
     direct_fact = db_session.execute(
         select(PersonFact).where(PersonFact.person_id == person.id).where(PersonFact.key == "연락처")
@@ -708,9 +646,6 @@ def test_direct_fact_link_does_not_disturb_promotion_links_in_same_turn(db_sessi
     ).scalars().all()
     assert [link.event_id for link in direct_links] == [event_id]
 
-    # 승격이 만든 job 사실은 U7 과 무관하게 그대로다 -- 링크는 추출기가
-    # 지목한 기존 이벤트(promotion_source_id)뿐이고 이번 턴 새 이벤트
-    # (event_id, 직접 사실의 근거)와 섞이지 않는다.
     promoted_fact = db_session.execute(
         select(PersonFact).where(PersonFact.person_id == person.id).where(PersonFact.key == "job")
     ).scalar_one()

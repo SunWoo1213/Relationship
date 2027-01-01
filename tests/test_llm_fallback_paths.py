@@ -13,13 +13,14 @@ from app.briefing.compose import composer_from_env
 from app.briefing.run import run_briefings
 from app.briefing.types import BRIEFING_TRACE_TOOL_NAME, STEP_BRIEFING_COMPOSE
 from app.db.models import ALIAS_SOURCES, AgentTrace, Event, Person, PersonAlias, PersonFact, Schedule
+from app.db.session import session_scope
 from app.er.judge import FakeJudge
+from app.jobs import work
 from app.main import create_app
-from app.memory.hooks import after_record
-from app.memory.types import STEP_MEMORY_ERROR
 from app.settings import OPENAI_DEFAULT_MODEL
 from tests.auth_helpers import logged_in_client, make_ctx
 from tests.fake_openai_server import Failure, answering_model, fake_openai_env
+from tests.job_helpers import promotion_job, rows
 
 pytestmark = pytest.mark.dbtest
 
@@ -136,13 +137,11 @@ def test_query_turn_stores_which_model_answered(answered, app_and_client, db_ses
     answered(out["llm"])
 
 
-def test_promotion_stores_which_model_extracted(answered, db_session, fake_embedder):
-    person = _seed_person(db_session, fake_embedder, events=5)
-    ctx = make_ctx(db_session, session_id="paths-promote", now=lambda: NOW)
+def test_promotion_stores_which_model_extracted(answered, db_session):
+    with promotion_job() as job:
+        work.run(job, session_scope)
+        llm = _rows(db_session, "memory_promote", f"job:{job.id}")[0].output["llm"]
 
-    after_record(ctx, [person.id], None)
-
-    llm = _rows(db_session, "memory_promote", "paths-promote")[0].output["llm"]
     assert llm["provider"] == "openai"
     answered(llm)
 
@@ -165,15 +164,13 @@ def test_briefing_stores_which_model_composed(answered, db_session, fake_embedde
     answered(rows[0].output["llm"])
 
 
-def test_promotion_failure_row_names_both_reasons(fake_openai, monkeypatch, db_session, fake_embedder):
+def test_promotion_failure_row_names_both_reasons(fake_openai, monkeypatch, db_engine):
     monkeypatch.setenv("LLM_FALLBACK_MODEL", FALLBACK_MODEL)
     fake_openai.failures[OPENAI_DEFAULT_MODEL] = Failure(503)
     fake_openai.failures[FALLBACK_MODEL] = Failure(503)
-    person = _seed_person(db_session, fake_embedder, events=5)
-    ctx = make_ctx(db_session, session_id="paths-promote-fail", now=lambda: NOW)
+    with promotion_job() as job:
+        work.run(job, session_scope)
+        ((status, error),) = rows("SELECT status, last_error FROM jobs")
 
-    after_record(ctx, [person.id], None)
-
-    output = _rows(db_session, STEP_MEMORY_ERROR, "paths-promote-fail")[0].output
-    assert output["error"] == "JudgeUnavailable"
-    assert re.fullmatch(r"api_error\+fallback:api_error@\d+ms", output["message"])
+    assert status == "queued"
+    assert re.fullmatch(r"JudgeUnavailable: api_error\+fallback:api_error@\d+ms", error)

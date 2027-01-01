@@ -41,6 +41,7 @@ from app.db.models import (
 )
 from app.er.judge import FakeJudge
 from app.memory.extract import FakeFactExtractor
+from app.memory.promote import promote_person
 from app.tools.context import ToolContext, to_jsonable
 from app.tools.questions import answer_question
 from app.tools.types import (
@@ -134,7 +135,6 @@ def _turn(
     judge: FakeJudge,
     *,
     user_id: str = USER,
-    extractor: FakeFactExtractor | None = None,
 ) -> Any:
     ctx = _ctx(db_session, embedder, session_id, user_id=user_id)
     return run_turn(
@@ -142,7 +142,6 @@ def _turn(
         utterance,
         proposer=FakeProposer(table={utterance: calls}),
         judge=judge,
-        extractor=extractor if extractor is not None else FakeFactExtractor(),
     )
 
 
@@ -334,8 +333,8 @@ def world(db_session: Any, fake_embedder: Any) -> World:
             },
         ],
         FakeJudge(table={sentinel.id: 0.95}),
-        extractor=_AllEventsExtractor(),
     )
+    promote_person(_ctx(db_session, fake_embedder, "job:1"), sentinel.id, _AllEventsExtractor())
 
     # identity 되묻기 -- 두 인물이 후보, 미답변으로 둔다
     unanswered = _turn(

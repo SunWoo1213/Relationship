@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -69,6 +71,18 @@ def claimed() -> store.ClaimedJob:
     job = claim()
     assert job is not None
     return job
+
+
+@contextmanager
+def promotion_job() -> Iterator[store.ClaimedJob]:
+    rows("DELETE FROM jobs")
+    user_id = f"job-{uuid.uuid4().hex[:12]}"
+    create_account(user_id)
+    try:
+        add_events(create_person(user_id), 5)
+        yield claimed()
+    finally:
+        delete_account(user_id)
 
 
 class JobTitleExtractor:

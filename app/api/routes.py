@@ -123,7 +123,6 @@ from app.api.deps import (
     build_ctx,
     get_briefing_composer,
     get_embedder,
-    get_fact_extractor,
     get_judge,
     get_notifier,
     get_now,
@@ -172,7 +171,6 @@ from app.db.session import RequestSession
 from app.embedding import EmbeddingProvider
 from app.er import Judge, JudgeUnavailable
 from app.jobs import store as job_store
-from app.memory import FactExtractor
 from app.observability import log_step_failed
 from app.push import VAPID_PARTIAL, save_subscription
 from app.settings import vapid_config
@@ -224,7 +222,6 @@ def submit_answer(
     user: User = Depends(require_notice),
     judge: Judge | None = Depends(get_judge),
     embedder: EmbeddingProvider | None = Depends(get_embedder),
-    extractor: FactExtractor | None = Depends(get_fact_extractor),
 ) -> AnswerOut:
     ctx = build_ctx(session, question_id, user, embedder=embedder)
     result = answer_question(ctx, question_id, body.answer)
@@ -233,9 +230,7 @@ def submit_answer(
 
     try:
         with session.begin_nested():
-            turn = resume_turn(
-                ctx, resume_input, question_id=question_id, judge=judge, extractor=extractor
-            )
+            turn = resume_turn(ctx, resume_input, question_id=question_id, judge=judge)
     except (LoopError, JudgeUnavailable, ToolError) as exc:
         error_trace = _record_loop_error(ctx, body.answer, exc)
         append_chat_message(session, user.id, "assistant", _LOOP_ERROR_REPLY)
@@ -300,15 +295,12 @@ def chat(
     proposer: Proposer | None = Depends(get_proposer),
     judge: Judge | None = Depends(get_judge),
     embedder: EmbeddingProvider | None = Depends(get_embedder),
-    extractor: FactExtractor | None = Depends(get_fact_extractor),
 ) -> ChatOut:
     ctx = build_chat_ctx(session, user, embedder)
     append_chat_message(session, user.id, "user", body.utterance)
     try:
         with session.begin_nested():
-            turn = run_turn(
-                ctx, body.utterance, proposer=proposer, judge=judge, extractor=extractor
-            )
+            turn = run_turn(ctx, body.utterance, proposer=proposer, judge=judge)
     except (LoopError, JudgeUnavailable, ToolError) as exc:
         error_trace = _record_loop_error(ctx, body.utterance, exc)
         append_chat_message(session, user.id, "assistant", _LOOP_ERROR_REPLY)

@@ -75,7 +75,7 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from psycopg.errors import LockNotAvailable, QueryCanceled
+from psycopg.errors import DeadlockDetected, LockNotAvailable, QueryCanceled
 from sqlalchemy.exc import OperationalError
 from starlette.routing import Route
 
@@ -210,7 +210,7 @@ def _server_busy_handler(request: Request, exc: Exception) -> JSONResponse:
 
 def _database_error_handler(request: Request, exc: Exception) -> JSONResponse:
     cause = getattr(exc, "orig", None)
-    if isinstance(cause, (LockNotAvailable, QueryCanceled)):
+    if isinstance(cause, (DeadlockDetected, LockNotAvailable, QueryCanceled)):
         return _busy_response(type(cause).__name__)
     raise exc
 

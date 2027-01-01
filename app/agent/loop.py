@@ -238,6 +238,7 @@ from app.agent.types import (
     TurnResult,
 )
 from app.db.models import HIERARCHIES, RELATION_TAGS
+from app.embedding import as_provider
 from app.er import (
     NEW_PERSON_CONFIRM_OPTION,
     NEW_PERSON_REJECT_OPTION,
@@ -248,8 +249,9 @@ from app.er import (
     apply_resolution,
     resolve,
 )
+from app.jobs.store import lock_account
 from app.llm.call import LlmCall, llm_trace
-from app.memory import FactExtractor, after_record
+from app.memory import after_record
 from app.observability import log_step_failed
 from app.settings import (
     LOOP_MAX_MENTIONS,
@@ -900,6 +902,19 @@ def _execute_call(
     raise AssertionError(f"게이트가 execute 버킷으로 통과시킨 알 수 없는 툴 이름: {name!r}")
 
 
+def _with_new_aliases_embedded(
+    ctx: ToolContext, proposal: Proposal, accepted: list[AcceptedProposal], outcome: ResolveOutcome
+) -> ToolContext:
+    updates = [proposal.tool_calls[a.index].args for a in accepted if a.name == "update_person"]
+    said = [args.get("new_alias") for args in updates if args.get("person") in outcome.person_ids]
+    aliases = list(dict.fromkeys(alias.strip() for alias in said if alias and alias.strip()))
+    provider = as_provider(ctx.embedder)
+    if provider is None or not aliases:
+        return ctx
+    vectors = dict(zip(aliases, provider.embed(aliases), strict=True))
+    return replace(ctx, embedder=lambda texts: [vectors[text] for text in texts])
+
+
 def _record_impl(
     ctx: ToolContext,
     proposal: Proposal,
@@ -909,12 +924,10 @@ def _record_impl(
     *,
     resume_byte_limit: int,
 ) -> RecordOutcome:
-    # FIX-005 -- 일정 후보(_schedule_candidates)의 달력 연산은 사용자
-    # 시간대 기준이어야 "내일 저녁 7시" 칩 문구와 저장값이 같은 현지
-    # 시각을 가리킨다. ctx.now() 자체(UTC)·DB 저장은 바뀌지 않는다(위
-    # 모듈 docstring "사용자 시간대" 절).
     now = ctx.now().astimezone(user_timezone())
     accepted_execute = [a for a in verdict.accepted if a.bucket == BUCKET_EXECUTE]
+    ctx = _with_new_aliases_embedded(ctx, proposal, accepted_execute, outcome)
+    lock_account(ctx.session, ctx.user_id)
 
     executed: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
@@ -929,19 +942,9 @@ def _record_impl(
         call = proposal.tool_calls[accepted.index]
         mention = call.args.get("person")
         if not isinstance(mention, str) or mention not in outcome.person_ids:
-            # 해석 구간이 아직 확정하지 못한 언급 -- 되묻기로 멈춘 턴이면
-            # 이미 context["resume"]["pending_calls"] 에 실려 있다(위
-            # resolve_mentions 절). 여기서 다시 담지 않는다(이중 기록 금지).
             continue
 
         if outcome.stopped and _needs_schedule_question(accepted.name, call.args):
-            # 사용자 수정 요청(2026-09-24) -- 언급은 merge 로 확정됐지만
-            # 이 턴은 이미 다른 언급 때문에 identity/new_person 되묻기로
-            # 끝났다(한 턴에 질문은 하나만, 결정 C(i)). 그래서 여기서
-            # add_schedule(..., None) 을 강행해 실패시키지 않는다 -- 이
-            # 제안은 `_pending_calls_from` 의 예외로 이미 그 질문의
-            # `context["resume"]["pending_calls"]` 에 실려 있다(U4). 두
-            # 번 담지 않도록(이중 기록 금지) 여기서는 건너뛰기만 한다.
             continue
         person_id = outcome.person_ids[mention]
 
@@ -977,23 +980,12 @@ def _record_impl(
         executed.append({"index": accepted.index, "name": accepted.name, "trace_id": ctx.last_trace_id})
         if accepted.name == "add_event":
             events += 1
-            # U6 -- app.memory.after_record() 가 다시 볼 인물 목록(중복
-            # 제거·첫 등장 순). add_event 가 성공했을 때만 담는다(위 try
-            # 블록을 통과한 뒤라 이 지점은 항상 성공 실행이다).
             if person_id not in event_person_ids:
                 event_person_ids.append(person_id)
-            # U7 -- 결정 G(ii) "같은 턴·같은 인물의 이벤트에 잇는다"가 이을
-            # 이벤트 id 자체(같은 인물에 여러 건이면 전부 담는다, 03-log
-            # U7 항목 ①).
             event_ids_by_person.setdefault(person_id, []).append(result.id)
         elif accepted.name == "add_schedule":
             schedules += 1
         elif accepted.name == "update_person":
-            # U7 -- 이번 턴에 이 인물로 직접 쓴 사실의 키(중복 제거, 첫
-            # 등장 순). facts 없이(new_alias/display_name 만) 성공한
-            # update_person 은 아무 키도 없어 딕셔너리에 빈 항목을 만들지
-            # 않는다(after_record 의 "keys 가 없으면 건너뛴다" 판정과
-            # 별개로, 여기서부터 깔끔하게 둔다).
             new_keys = _fact_keys_from_args(call.args)
             if new_keys:
                 bucket = fact_keys_by_person.setdefault(person_id, [])
@@ -1021,25 +1013,7 @@ def _record(
     utterance: str,
     *,
     resume_byte_limit: int,
-    extractor: FactExtractor | None = None,
 ) -> RecordOutcome:
-    """`loop_record` trace 행 1개(U1 81행 "게이트를 지난 턴마다 정확히
-    1행" -- 되묻기로 실행이 0건이어도 `executed: []` 로 남긴다).
-
-    U6 추가 -- `loop_record` trace 가 끝난 **뒤**(01-plan 72행) 한 줄로
-    `app.memory.after_record()` 를 부른다. `extractor` 는 `_traced` 의
-    바인딩 서명 밖에 둔다(`_propose`/`resolve_mentions` 가 `judge`/
-    `config`/`proposer` 를 trace `input` 에 안 찍히게 클로저로 감싸는 것과
-    같은 이유) -- `loop_record.output` 은 여전히 `executed`/`failed` 두
-    키뿐이다. `after_record` 는 `SQLAlchemyError` 를 제외하면 예외를
-    올리지 않으므로(`app/memory/hooks.py` 참고) 이 호출 뒤에도 `_record()`
-    의 반환은 항상 정상 `RecordOutcome` 이다.
-
-    U7 추가 -- `record.fact_keys_by_person`/`record.event_ids_by_person`
-    도 같은 호출에 함께 넘긴다(결정 G(ii), `app/memory/hooks.py::
-    after_record()` 가 패턴·승격 뒤 같은 세이브포인트 안에서
-    `app.memory.direct_facts.link_direct_facts()` 를 부른다)."""
-
     @traced(LOOP_TRACE_TOOL_NAME, step=STEP_LOOP_RECORD)
     def _traced(
         ctx: ToolContext,
@@ -1056,7 +1030,6 @@ def _record(
     after_record(
         ctx,
         record.event_person_ids,
-        extractor,
         fact_keys_by_person=record.fact_keys_by_person,
         event_ids_by_person=record.event_ids_by_person,
     )
@@ -1096,33 +1069,8 @@ def run_turn(
     proposer: Proposer | None = None,
     judge: Judge | None = None,
     config: ERConfig | None = None,
-    extractor: FactExtractor | None = None,
     answerer: QueryAnswerer | None = None,
 ) -> TurnResult:
-    """U5 오케스트레이션 진입점(01-plan U5 "게이트를 통과하고 person_id
-    가 확정된 제안만 실행 ... respond.py 가 결과를 문장으로 만든다").
-
-    `proposer` 를 생략하면 `app.agent.propose.proposer_from_env()`(실
-    LLM)를 쓴다 -- 테스트는 `FakeProposer` 를 주입해 네트워크 0 으로
-    돈다(원칙8). `judge`/`config` 는 `resolve_mentions()` 로 그대로
-    전달한다.
-
-    `extractor`(U6 추가) -- `_record()` 를 거쳐 `app.memory.after_record()`
-    로 그대로 전달한다. 생략(`None`)하면 `after_record()` 가
-    `_LazyFactExtractor` 로 감싸 승격 트리거가 걸릴 때만
-    `extractor_from_env()` 를 해소한다(★ R-10 해소,
-    `app/memory/hooks.py` 참고) -- `proposer`/`judge` 와 달리 이 함수
-    자신은 `extractor` 를 **즉시 해소하지 않는다**. 그래야 이 함수를
-    `extractor` 없이 부르는(대부분의) 회귀 테스트가 API 키 없는 환경에서
-    그대로 통과한다.
-
-    `resume_turn(ctx, resume_input) -> TurnResult` 은 이 단위(U5)가 아니라
-    U7 이 채운다 -- 여기서는 이름조차 선언하지 않는다(해석 단계부터
-    다시 도는 재개는 저장된 `context` 를 읽는 별도 진입점이 필요하고,
-    그 조립(`app.api.deps.load_resume_input`)은 U6/U7 의 산출물이다)."""
-
-    # FIX-005 -- 인식 프롬프트의 now 는 사용자 시간대로 준다. ctx.now()
-    # 자체(UTC)는 바뀌지 않는다(위 모듈 docstring "사용자 시간대" 절).
     now = ctx.now().astimezone(user_timezone())
     active_proposer = proposer if proposer is not None else proposer_from_env()
 
@@ -1150,7 +1098,6 @@ def run_turn(
         outcome,
         utterance,
         resume_byte_limit=LOOP_MAX_RESUME_BYTES,
-        extractor=extractor,
     )
     record_trace_id = ctx.last_trace_id
 
@@ -1723,96 +1670,8 @@ def resume_turn(
     question_id: int,
     judge: Judge | None = None,
     config: ERConfig | None = None,
-    extractor: FactExtractor | None = None,
     answerer: QueryAnswerer | None = None,
 ) -> TurnResult:
-    """U7 -- `POST /answers/{question_id}` 뒤 절반. 답 저장(`answer_question`,
-    무수정 재사용) **뒤에** 저장된 `context` 로 해석 단계부터 다시 돈다
-    (결정 E -- 인식 LLM 을 다시 부르지 않는다). `resume_input` 은
-    `app.api.deps.load_resume_input` 이 `PendingQuestion` 행에서 값만 뽑아
-    만든 것이다 -- 이 함수도, `app/agent/` 어디도 그 ORM 을 직접 다루지
-    않는다(판정 표 23행).
-
-    `extractor`(U6 추가) -- `run_turn()` 과 같은 뜻으로 `_record()` 에
-    그대로 전달한다(모듈 docstring 대신 `run_turn` docstring "extractor"
-    절 참고 -- 지연 해소는 같은 `after_record()` 한 자리에서 일어난다).
-
-    ## `ResumeInput` 표기 정리 (01-plan 70행 vs U1 구현, 보고에 남긴다)
-
-    01-plan 70행은 `ResumeInput{kind, context, session_id}` 라 적었지만
-    U1(`app/agent/types.py`)이 실제로 만든 필드는 `kind`·`context`·`answer`
-    다 -- `session_id` 는 없다. 이 구현은 **U1 쪽(실제 타입)을 그대로
-    따른다**: `session_id` 는 이미 `ctx.session_id`(호출자 `build_ctx()` 가
-    답한 행의 세션으로 채운다, 결정 12)가 담당하므로 `ResumeInput` 에
-    다시 넣지 않는다. 대신 이 함수가 `create_person`(D1) 직전에 필요로
-    하는 **`question_id`**(어느 질문이 confirmed 인지)는 `ResumeInput`
-    안이 아니라 이 함수의 **별도 키워드 인자**로 받는다(`app.agent.types`
-    는 고치지 않는다) -- 라우트가 이미 경로 파라미터로 들고 있는 값이고,
-    `pending_questions.context`(저장되는 값)의 모양과는 무관한 "이 답이
-    어느 질문을 확정하는가"라는 호출 경로 정보이기 때문이다(같은 값을
-    두 자리에 중복해서 싣지 않는다).
-
-    ## 답 종류별 동작 (01-plan U7 확정 M-1(d)·M-2(i), 결정 J)
-
-    - **`identity`**: `context["candidate_ids"][answer]` 가 가리키는 그
-      인물에만 `update_person` 을 `new_alias=context["mention"]` 으로 부른다.
-      답이 후보 밖(ER 거절 옵션)이면(FIX-035) 보류 제안을 버리지 않고 같은
-      언급으로 new_person 질문을 새로 낸 뒤 이 재개 턴을 그 자리에서 끝낸다
-      (`_followup_new_person_turn` -- ER 재실행 없음, 자동 생성 없음: 후속
-      질문에 태그 칩으로 답해야만 `create_person`, D1).
-    - **`new_person`**(M-1(d)): 답이 `resume.tag_by_answer` 의 키이면
-      `relation_tag = tag_by_answer[answer]`(**답에서만** 온다),
-      `hierarchy` 는 `resume.hints.hierarchy` 가 `HIERARCHIES` 안이면 그
-      값, 아니면 `_DEFAULT_HIERARCHY`. `ctx.confirmed_question_id` 를
-      **이 함수 자신이** 세운 채(판정 표 5a -- 호출자가 미리 세워 뒀더라도
-      다시 명시적으로 확정한다) `context["mention"]` **하나만** 대상으로
-      `create_person` 을 부른다. 답이 태그 옵션 밖(ER 부정 옵션)이면
-      `create_person` 을 **0회** 부르고, 그 언급에 딸린 보류 제안도
-      버린다(판정 표 28행).
-    - **`schedule`**(M-2(i)): `resume.schedule_options[answer]` 로 시각을
-      **사전 조회**해(문자열을 다시 파싱하지 않는다) `add_schedule(
-      resume.schedule.person_id, resume.schedule.title, scheduled_at)`.
-      답이 `"모르겠어요"` 이거나 그 표 밖이면 0회. 이 질문을 일으킨
-      제안(`resume.schedule.call_index`)은 항상 `resume.pending_calls`
-      에서 제외하고 처리한다(중복 실행 금지) -- 스케줄링 여부와 무관하게
-      그 언급의 `person_id` 는 이미 알려져 있으므로(원래 턴에서 merge
-      됐던 값) 같은 언급에 딸린 **다른** 보류 제안이 있으면 재해석 없이
-      이어 실행한다.
-
-    ## 조회 재개 분기 (P5b-query-turn U5, CR-004·D16)
-
-    `kind == "identity"` 이고 `resume.intent == "query"` 이면 위 기록 경로를
-    타지 않고 `_resume_query_turn()` 으로 가서 끝낸다. 답이 `candidate_ids`
-    안이면 그 인물 카드로 답하고(질문 = `context["utterance"]`), 후보 밖
-    (ER 거절 옵션)이면 후속 new_person 질문을 내지 않고 `no_record_reply` 로
-    끝낸다. 별칭은 쌓지 않고 `update_person` 도 부르지 않는다 -- 저장 0.
-    trace 는 `loop_resume`·`loop_query`·`loop_turn` 3행(`loop_resolve_done`/
-    `loop_record` 없음). `resume.intent` 키가 없는 옛 context(P5-loop 형식)는
-    기본값 `"record"` 로 읽혀 기존 기록 경로를 그대로 탄다.
-
-    ## 남은 보류 제안 (`resume.pending_calls`)
-
-    이번 답으로 버려지지 않은 나머지 제안은 합성 `Proposal`/`GateVerdict`
-    (`_synthetic_proposal_and_verdict` -- 게이트를 다시 태우지 않는다)로
-    `resolve_mentions()`/`_record()` 를 다시 타되, 이번 답이 확정한 언급은
-    `preresolved` 로 넘겨 `resolve()` 를 다시 부르지 않는다(결정 E, 원칙8).
-    그 결과 또 되묻거나(identity/new_person) `schedule` 질문이 새로
-    나오면 **그 자리에서 이 재개 턴을 끝낸다**(01-plan U7 "재개 중 남은
-    언급이 또 되물으면 그 자리에서 재개 턴을 끝내고") -- 방금 답한 첫
-    질문은 이미 `answer_question()` 이 `answered` 로 저장해 두었고, 이
-    함수는 그 행을 다시 건드리지 않는다(결정 J 의 1회 소비는 그 저장이
-    이미 지킨다).
-
-    `agent_traces` 에 `loop_resume`(재개 진입 자체) 행 1개를 남기고,
-    이어지는 `resolve_mentions()`/`_record()` 가 각자의 step 행을
-    남긴다(`loop_resolve_done`/`loop_record`) -- 진행할 보류 제안이
-    없어도(예: identity 답만 처리하고 끝나는 턴) 빈 목록으로 각 1행씩
-    남는다(U1 81행 "정확히 1행"과 같은 방향). 단 identity 거절 → 후속
-    질문 경로(FIX-035)는 두 행을 남기지 않고 `loop_resume` 행 + `ask_user`
-    행 + `loop_turn` 행만 남긴다. `loop_extract`/`loop_gate`
-    행은 남기지 않는다 -- 인식 LLM 을 다시 부르지 않으므로(결정 E) 제안할
-    것도, 거를 것도 없다."""
-
     kind = resume_input.kind
     context = resume_input.context if isinstance(resume_input.context, dict) else {}
     answer = resume_input.answer
@@ -1824,7 +1683,6 @@ def resume_turn(
     resume_trace_id = ctx.last_trace_id
 
     if kind == "identity" and resume_raw.get("intent", INTENT_RECORD) == INTENT_QUERY:
-        # P5b U5 -- 조회 턴이 낸 identity 질문의 답: 별칭 누적 없이 카드로 답한다.
         return _resume_query_turn(
             ctx,
             resume_trace_id=resume_trace_id,
@@ -1856,12 +1714,6 @@ def resume_turn(
             app_tools.update_person(ctx, person_id, new_alias=mention)
             preresolved[mention] = person_id
         else:
-            # FIX-035 -- 거절(ER 옵션 밖)은 "이 후보가 아니다"일 뿐 "기억하지
-            # 마라"가 아니다. 보류 제안을 버리지 않고 같은 언급으로 new_person
-            # 질문을 새로 내고 이 재개 턴을 그 자리에서 끝낸다(ER 재실행 없음 --
-            # 사용자가 방금 "다른 사람"이라 했으므로 band 는 new_person 확정).
-            # 자동 생성은 없다: 후속 질문에 태그 칩으로 답해야만 create_person
-            # (D1).
             return _followup_new_person_turn(
                 ctx,
                 resume_trace_id=resume_trace_id,
@@ -1880,8 +1732,6 @@ def resume_turn(
             hints = resume_raw.get("hints")
             hierarchy_hint = hints.get("hierarchy") if isinstance(hints, dict) else None
             hierarchy = hierarchy_hint if hierarchy_hint in HIERARCHIES else _DEFAULT_HIERARCHY
-            # 판정 표 5a -- create_person 바로 앞줄에서 confirmed_question_id
-            # 를 세운다(D1, 이 함수가 스스로 확정한다).
             ctx.confirmed_question_id = question_id
             created = app_tools.create_person(
                 ctx,
@@ -1893,8 +1743,6 @@ def resume_turn(
             preresolved[mention] = created.id
             persons_created = 1
         else:
-            # 판정 표 28행 -- 답이 태그 옵션 밖(ER 부정 옵션)이면
-            # create_person 을 0회 부른다.
             pending_calls = _drop_calls_for_mention(pending_calls, mention)
 
     elif kind == "schedule":
@@ -1918,17 +1766,11 @@ def resume_turn(
             scheduled_at = datetime.fromisoformat(schedule_options[answer])
             app_tools.add_schedule(ctx, schedule_ref["person_id"], schedule_ref["title"], scheduled_at)
             schedules_direct = 1
-        # "모르겠어요"·표 밖 답 -- add_schedule 0회(M-2(i)).
 
         if schedule_ref is not None and schedule_mention is not None:
-            # 스케줄링 여부와 무관하게 이 언급의 person_id 는 이미 알려져
-            # 있다(원래 턴의 merge) -- 같은 언급에 딸린 다른 보류 제안이
-            # 있으면 재해석 없이 이어 실행한다.
             preresolved[schedule_mention] = schedule_ref["person_id"]
 
         if isinstance(call_index, int) and 0 <= call_index < len(pending_calls):
-            # 이 질문을 일으킨 제안 자신은 위에서 이미 처리했다(성공이든
-            # "모르겠어요" 든) -- 중복 실행 금지.
             pending_calls = [c for i, c in enumerate(pending_calls) if i != call_index]
 
     proposal, verdict = _synthetic_proposal_and_verdict(pending_calls)
@@ -1949,7 +1791,6 @@ def resume_turn(
         outcome,
         utterance,
         resume_byte_limit=LOOP_MAX_RESUME_BYTES,
-        extractor=extractor,
     )
     record_trace_id = ctx.last_trace_id
 

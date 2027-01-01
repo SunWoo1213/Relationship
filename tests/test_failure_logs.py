@@ -11,11 +11,13 @@ from app.api.deps import get_embedder, get_judge, get_proposer, get_session
 from app.briefing.compose import composer_from_env
 from app.briefing.run import run_briefings
 from app.db.models import PersonFact, Schedule
+from app.db.session import session_scope
 from app.er.judge import FakeJudge
+from app.jobs import work
 from app.main import create_app
-from app.memory.hooks import after_record
 from tests.auth_helpers import logged_in_client, make_ctx
 from tests.fake_openai_server import Failure, fake_openai_env
+from tests.job_helpers import promotion_job
 from tests.test_llm_fallback_paths import NOW, OPENAI_DEFAULT_MODEL, _seed_person
 
 pytestmark = pytest.mark.dbtest
@@ -88,12 +90,11 @@ def test_query_answer_failure_logs_a_warning(broken_openai, app_and_client, db_s
     assert _warnings(caplog) == [_ai_failure("query_answer")]
 
 
-def test_promotion_failure_logs_a_warning(broken_openai, db_session, fake_embedder, caplog):
-    person = _seed_person(db_session, fake_embedder, events=5)
+def test_promotion_failure_logs_a_warning(broken_openai, db_engine, caplog):
+    with promotion_job() as job:
+        work.run(job, session_scope)
 
-    after_record(make_ctx(db_session, now=lambda: NOW), [person.id], None)
-
-    assert _warnings(caplog) == [_ai_failure("memory_promote")]
+    assert _warnings(caplog) == [_ai_failure("job_promote")]
 
 
 def _due_schedule(db_session, fake_embedder) -> None:

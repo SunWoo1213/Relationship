@@ -66,7 +66,7 @@ FastAPI 의존성이다 -- 운영 경로는 각각 `None`/`None`/`_embedder_from
 
 ## U6 추가분 -- `POST /briefings/run` 용 의존성 (P6-briefing, Refs: P6-briefing S3.6 R12 원칙9)
 
-`get_briefing_composer()` 는 `get_fact_extractor()` 와 같은 "지연 생성"
+`get_briefing_composer()` 는 "지연 생성"
 규약을 따른다 -- 이 함수 자신은 import 시점(앱 기동)에는 호출되지
 않고, `POST /briefings/run` 요청이 들어와 FastAPI 가 이 의존성을 해소할
 때에만 `composer_from_env()`(D11, 공급자 선택)를 부른다. 그래서 LLM
@@ -74,7 +74,7 @@ FastAPI 의존성이다 -- 운영 경로는 각각 `None`/`None`/`_embedder_from
 않는다 -- 실패는 이 엔드포인트를 실제로 부를 때만 `JudgeUnavailable`
 로 드러난다. 테스트는 `app.dependency_overrides[get_briefing_composer]`
 로 `FakeBriefingComposer`(`app.briefing.compose`)를 주입해 네트워크
-0 으로 돈다(`get_proposer`/`get_judge`/`get_embedder`/`get_fact_extractor`
+0 으로 돈다(`get_proposer`/`get_judge`/`get_embedder`
 와 같은 관례).
 
 `get_now()` 는 `run_briefings()`(U5)가 대상 선정(`select_due_schedules`)
@@ -109,7 +109,6 @@ from app.db.session import RequestSession
 from app.db.session import get_session as get_session
 from app.embedding import EmbeddingProvider, OpenAIEmbeddingProvider
 from app.er import Judge
-from app.memory import FactExtractor
 from app.push.notifier import notifier_from_env
 from app.tools.context import ToolContext
 from app.tools.types import QuestionNotFound
@@ -248,23 +247,6 @@ def get_embedder() -> EmbeddingProvider | None:
     return _embedder_from_env()
 
 
-def get_fact_extractor() -> FactExtractor | None:
-    """`POST /chat`/`POST /answers/{id}` 이 `run_turn()`/`resume_turn()`
-    에 넘길 사실 추출기(P6-memory U6). 운영 경로는 `get_proposer()`/
-    `get_judge()` 와 같은 모양으로 항상 `None` 을 돌려준다 -- 다만 그
-    둘과 달리 `run_turn`/`resume_turn` 은 이 값을 **즉시** 해소하지
-    않는다. `None` 은 `app.memory.hooks.after_record()` 로 그대로
-    전달되고, 그 함수가 `_LazyFactExtractor` 로 감싸 승격 트리거가 걸릴
-    때(미승격 이벤트 ≥ `MEMORY_PROMOTE_MIN_EVENTS`)만
-    `app.memory.extract.extractor_from_env()` 를 해소한다(★ R-10 해소,
-    `app/memory/hooks.py` 모듈 docstring 참고) -- 트리거가 걸리지 않는
-    대부분의 요청은 API 키가 없어도 그대로 처리된다. 테스트는
-    `app.dependency_overrides[get_fact_extractor]` 로
-    `FakeFactExtractor`(`app.memory.extract`)를 주입해 네트워크 0 으로
-    돈다(`get_proposer()`/`get_judge()`/`get_embedder()` 와 같은 관례)."""
-    return None
-
-
 # ---------------------------------------------------------------------------
 # U6 -- `POST /briefings/run` 의존성(P6-briefing, 모듈 docstring "U6 추가분" 참고)
 # ---------------------------------------------------------------------------
@@ -274,8 +256,7 @@ def get_briefing_composer() -> BriefingComposer:
     """`POST /briefings/run` 이 `run_briefings()` 에 넘길 문장 생성기.
     운영 경로는 요청이 들어올 때 `composer_from_env()`(D11)를 불러
     공급자를 고른다 -- import·앱 기동 시점에는 아무것도 생성하지 않는다
-    (모듈 docstring "U6 추가분" 참고, `get_fact_extractor()` 와 같은
-    지연 생성 규약). 테스트는
+    (모듈 docstring "U6 추가분" 참고, 지연 생성 규약). 테스트는
     `app.dependency_overrides[get_briefing_composer]` 로
     `FakeBriefingComposer`(`app.briefing.compose`)를 주입한다."""
     return composer_from_env()
