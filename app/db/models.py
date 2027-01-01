@@ -47,6 +47,8 @@ S3.2 의 `{question_id, status:"pending"}` 은 `answered_at IS NULL` 에서
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
+from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
@@ -63,6 +65,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    Uuid,
     func,
     text,
 )
@@ -398,6 +401,7 @@ class ChatMessage(Base):
     __table_args__ = (
         CheckConstraint("role IN ('user', 'assistant')", name="role_valid"),
         Index("ix_chat_messages_user_id_created_at", "user_id", "created_at"),
+        UniqueConstraint("turn_id", "role"),
     )
 
     id: Mapped[int] = _pk()
@@ -407,9 +411,54 @@ class ChatMessage(Base):
     role: Mapped[str] = mapped_column(Text, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     question_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    turn_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("turns.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[object] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class Turn(Base):
+    __tablename__ = "turns"
+    __table_args__ = (
+        CheckConstraint("kind IN ('chat', 'answer')", name="kind_valid"),
+        CheckConstraint("status IN ('queued', 'running', 'done', 'failed')", name="status_valid"),
+        CheckConstraint("(kind = 'answer') = (question_id IS NOT NULL)", name="answer_has_question"),
+        CheckConstraint("(status = 'running') = (lease_until IS NOT NULL)", name="running_has_lease"),
+        CheckConstraint("(status = 'done') = (result IS NOT NULL)", name="done_has_result"),
+        CheckConstraint("result IS NULL OR jsonb_typeof(result) = 'object'", name="result_is_object"),
+        CheckConstraint("(status = 'failed') = (error_code IS NOT NULL)", name="failed_has_error"),
+        CheckConstraint(
+            "error_code IN ('ai_unavailable', 'turn_failed', 'busy', 'internal_error', 'gave_up')",
+            name="error_code_valid",
+        ),
+        CheckConstraint("(status IN ('done', 'failed')) = (finished_at IS NOT NULL)", name="finished_has_time"),
+        UniqueConstraint("user_id", "request_key"),
+        UniqueConstraint("question_id"),
+        Index("ix_turns_open", "user_id", "id", postgresql_where=text("status IN ('queued', 'running')")),
+        Index("uq_turns_user_id_running", "user_id", unique=True, postgresql_where=text("status = 'running'")),
+    )
+
+    id: Mapped[int] = _pk()
+    user_id: Mapped[str] = mapped_column(Text, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    request_key: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    question_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("pending_questions.id", ondelete="CASCADE"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="queued")
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    tries: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    ai_calls: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    queued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Job(Base):
