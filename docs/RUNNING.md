@@ -106,7 +106,7 @@ curl http://localhost:8000/health
 
 기대 출력: `{"status":"ok","db":"up","alembic_revision":"0001"}` (DB 접속이 안 되면 503 `{"status":"degraded","db":"down"}` — 접속 문자열·비밀번호는 어떤 경우에도 본문에 나오지 않는다).
 
-**요청 하나의 로그 찾기** — 모든 답에 `X-Request-ID` 헤더가 있다. 서버 로그는 한 줄이 JSON 하나이고, 같은 요청의 줄은 `request_id`가 같다. 주기 브리핑이 한 번 돌 때의 줄은 `job-`으로 시작하는 번호를 함께 쓴다.
+**요청 하나의 로그 찾기** — 모든 답에 `X-Request-ID` 헤더가 있다. 서버 로그는 한 줄이 JSON 하나이고, 같은 요청의 줄은 `request_id`가 같다. 주기 브리핑이 한 번 돌 때의 줄은 `job-`으로 시작하는 번호를 함께 쓴다. 앞 말이 끝나기를 기다렸다가 돈 말의 줄도 보낸 요청의 번호가 아니라 `job-` 번호를 쓸 수 있다. 그때는 `user_id` 와 시각으로 찾는다.
 
 ```bash
 curl -si http://localhost:8000/health | grep -i x-request-id
@@ -116,7 +116,7 @@ docker compose -f docker-compose.prod.yml logs --no-log-prefix backend | grep <�
 
 오류 줄의 `error`에는 예외 종류와 코드 위치만 있다. 예외의 글은 채팅 내용이 섞일 수 있어 적지 않는다. `--log-config`를 빼고 띄우면 이 형식이 적용되지 않아 예외의 글이 그대로 콘솔에 찍힌다.
 
-`POST /chat`으로 발화 한 건을 보내면 인식(LLM 1회로 `tool_calls` 제안) → 게이트(화이트리스트·인자 스키마·`person_id` 직접 지정 금지·개수 상한) → 해석(엔티티 해석 4단계) → 기록 → 응답이 그 요청 하나 안에서 돈다. 헤더 `Idempotency-Key`는 꼭 있어야 한다. 말 하나에 새 UUID 하나다. 같은 키로 다시 보내면 새로 저장하지 않고 그 말의 지금 상태를 돌려준다:
+`POST /chat`으로 발화 한 건을 보내면 인식(LLM 1회로 `tool_calls` 제안) → 게이트(화이트리스트·인자 스키마·`person_id` 직접 지정 금지·개수 상한) → 해석(엔티티 해석 4단계) → 기록 → 응답이 턴 하나로 돈다. 턴은 요청과 따로 돌아서, 요청이 먼저 끝나거나 끊겨도 끝까지 간다. 요청은 답을 25초(`LIMITS.turn_answer_wait_seconds`)까지만 기다린다. 헤더 `Idempotency-Key`는 꼭 있어야 한다. 말 하나에 새 UUID 하나다. 같은 키로 다시 보내면 새로 저장하지 않고 그 말의 지금 상태를 돌려준다:
 
 ```bash
 curl -X POST http://localhost:8000/chat \
@@ -138,7 +138,7 @@ curl http://localhost:8000/chat/turns/<보낸 키>
 | `POST /chat` 의 상태 코드 | 의미 |
 |---|---|
 | 200 | 끝났다. `turn.status` 가 `done` 또는 `failed` |
-| 202 | 같은 키의 말이 아직 도는 중이다. `Retry-After` 초 뒤 `GET /chat/turns/{key}` |
+| 202 | 저장했고 아직 답이 없다. `Retry-After` 초 뒤 `GET /chat/turns/{key}` 로 묻는다. 25초 안에 답이 안 나왔거나, 이 계정의 앞선 말·답이 안 끝났거나(기다리지 않고 바로), 아직 안 끝난 키를 다시 보낸 때다 |
 | 400 | `idempotency_key_missing`(키가 없음) · `idempotency_key_invalid`(따옴표 없는 UUID 가 아님) |
 | 422 | `idempotency_key_reused`(같은 키에 다른 말), 요청 본문 형식 오류 |
 | 429 | `too_many_waiting`. 이 계정의 안 끝난 말·답이 이미 6개(`LIMITS.turn_max_open`)다. 저장하지 않았으니 나중에 다시 보낸다. 이미 받은 키를 다시 보내는 것과 `/retry` 는 막지 않는다 |
@@ -165,7 +165,7 @@ curl -X POST http://localhost:8000/answers/1 \
 | `POST /answers/{question_id}` 의 상태 코드 | 의미 |
 |---|---|
 | 200 | 끝났다. `turn.status` 가 `done` 또는 `failed` |
-| 202 | 같은 키의 답이 아직 도는 중이다. `Retry-After` 초 뒤 `GET /chat/turns/{key}` |
+| 202 | 저장했고 아직 이어 가는 중이다. 언제 오는지는 `POST /chat` 과 같다 |
 | 400 | `idempotency_key_missing` · `idempotency_key_invalid` |
 | 404 | 그런 질문이 없거나 내 질문이 아님 |
 | 409 | 다른 키로 이미 답했거나(`already_answered`) 24시간이 지나 만료됨(`expired`) |

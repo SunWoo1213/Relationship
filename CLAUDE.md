@@ -67,7 +67,7 @@ worker_heartbeat(id, seen_at)  -- 한 줄짜리, 작업자가 살아 있는지
 events(+ promoted_at)  -- NULL = 아직 기억으로 올리지 않음
 ```
 
-- `POST /chat` 과 `POST /answers/{question_id}` 는 헤더 `Idempotency-Key: <UUID>` 가 필수다. 같은 키는 한 번만 저장된다. 질문 하나의 답 턴도 하나뿐이고, 다른 키로 또 답하면 409 `already_answered` 다. 상태는 `GET /chat/turns/{key}`, 실패한 말은 `POST /chat/turns/{key}/retry`(받은 지 24시간까지). 서버가 죽어 남은 턴은 같은 키의 재전송이나 작업자가 끝낸다. 계정마다 안 끝난 턴은 6개(`LIMITS.turn_max_open`)까지고, 넘는 새 말·새 답은 저장하지 않고 429 `too_many_waiting` 이다.
+- `POST /chat` 과 `POST /answers/{question_id}` 는 헤더 `Idempotency-Key: <UUID>` 가 필수다. 같은 키는 한 번만 저장된다. 질문 하나의 답 턴도 하나뿐이고, 다른 키로 또 답하면 409 `already_answered` 다. 요청은 답을 25초(`LIMITS.turn_answer_wait_seconds`)까지만 기다리고, 그 뒤이거나 계정의 앞선 턴이 안 끝났으면 바로 202 를 준다. 턴은 요청과 따로 끝까지 돈다. 상태는 `GET /chat/turns/{key}`, 실패한 말은 `POST /chat/turns/{key}/retry`(받은 지 24시간까지). 서버가 죽어 남은 턴은 같은 키의 재전송이나 작업자가 끝낸다. 계정마다 안 끝난 턴은 6개(`LIMITS.turn_max_open`)까지고, 넘는 새 말·새 답은 저장하지 않고 429 `too_many_waiting` 이다.
 - 웹은 보냈는지 모르는 말(끊김·5xx)을 같은 키로 1·2·5초 뒤 다시 보내고, 안 끝난 말은 상태를 물어 이어 본다. 서버가 아직 안 받은 말은 `sessionStorage`(`web/src/unsent.ts`)에만 두고 로그아웃·401 때 지운다.
 - (CR-006) `auth_sessions.user_id`·`chat_messages.user_id` 는 `users.id` FK(ON DELETE CASCADE). `persons`·`push_subscriptions`·`pending_questions` 의 `user_id` 는 `users.id` 값을 담지만 FK 는 두지 않는다(S3.1 보충, P9b 결정 O). 대화 `session_id` 는 서버가 계정에서 만든다(`chat:<user_id>`).
 

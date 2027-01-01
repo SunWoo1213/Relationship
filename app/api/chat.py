@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_providers, get_received_at, get_turn_pool, turn_user
+from app.api.deps import get_providers, get_received_at, get_turn_pool, turn_reader, turn_user
 from app.api.schemas import AnswerIn, ChatHistoryItemOut, ChatIn, ChatOut, ChatPendingQuestionOut, TurnOut
 from app.auth.deps import current_user
 from app.chat import turns, work
@@ -100,17 +100,21 @@ def _is_open(shown: ChatOut) -> bool:
     return shown.turn.status in ("queued", "running")
 
 
-async def _answer(
-    pool: TurnPool, sessions: Sessions, providers: work.Providers, user_id: str, key: UUID, wait: bool
-) -> ChatOut:
+async def _find_answer(pool: TurnPool, sessions: Sessions, user_id: str, key: UUID) -> ChatOut:
     def look(seated: Sessions) -> ChatOut:
         with seated() as session:
             return _look(session, user_id, key)
 
+    return await pool.run(sessions, look)
+
+
+async def _answer(
+    pool: TurnPool, sessions: Sessions, providers: work.Providers, user_id: str, key: UUID, wait: bool
+) -> ChatOut:
     def run_next(seated: Sessions) -> bool:
         return work.run_next(user_id, seated, providers) and work.someone_waits(user_id, seated)
 
-    shown = await pool.run(sessions, look)
+    shown = await _find_answer(pool, sessions, user_id, key)
     try:
         async with asyncio.timeout(LIMITS.turn_answer_wait_seconds):
             while _is_open(shown):
@@ -118,11 +122,11 @@ async def _answer(
                 if not wait:
                     break
                 await asyncio.wait([asyncio.wrap_future(running)])
-                shown = await pool.run(sessions, look)
+                shown = await _find_answer(pool, sessions, user_id, key)
                 if _is_open(shown):
                     await asyncio.sleep(LIMITS.turn_poll_seconds)
     except TimeoutError:
-        shown = await pool.run(sessions, look)
+        shown = await _find_answer(pool, sessions, user_id, key)
     return shown
 
 
@@ -192,13 +196,14 @@ async def submit_answer(
 
 
 @router.get("/chat/turns/{key}", response_model=ChatOut)
-def read_turn(
+async def read_turn(
     response: Response,
-    session: RequestSession,
-    user: User = Depends(current_user),
+    user: User = Depends(turn_reader),
     key: UUID = Depends(key_from_path),
+    pool: TurnPool = Depends(get_turn_pool),
+    sessions: Sessions = Depends(get_sessions),
 ) -> ChatOut:
-    return _tell_when_to_look_again(response, _look(session, user.id, key), 200)
+    return _tell_when_to_look_again(response, await _find_answer(pool, sessions, user.id, key), 200)
 
 
 @router.post("/chat/turns/{key}/retry", response_model=ChatOut, responses={202: {"model": ChatOut}})

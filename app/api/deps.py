@@ -99,7 +99,7 @@ async def get_turn_pool(request: Request) -> TurnPool:
     return request.app.state.turns
 
 
-async def turn_user(
+async def turn_reader(
     request: Request,
     turns: TurnPool = Depends(get_turn_pool),
     sessions: Sessions = Depends(get_sessions),
@@ -107,9 +107,13 @@ async def turn_user(
 ) -> User:
     def log_in(seated: Sessions) -> User:
         with seated() as session:
-            return require_notice(current_user(request, session, now))
+            return current_user(request, session, now)
 
     return await turns.run(sessions, log_in)
+
+
+async def turn_user(user: User = Depends(turn_reader)) -> User:
+    return require_notice(user)
 
 
 # ---------------------------------------------------------------------------
