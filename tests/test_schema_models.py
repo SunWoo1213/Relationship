@@ -108,6 +108,18 @@ S3_1_TABLE_COLUMNS = {
         "last_error",
         "created_at",
         "finished_at",
+        "schedule_id",
+        "subscription_id",
+        "asked",
+    },
+    "briefings": {
+        "schedule_id",
+        "version",
+        "composer",
+        "pattern_sentences",
+        "lines",
+        "suggestion",
+        "generated_at",
     },
     "worker_heartbeat": {"id", "seen_at"},
     "turns": {
@@ -149,6 +161,9 @@ NULLABLE_COLUMNS = {
     "turn_id",
     "result",
     "error_code",
+    "schedule_id",
+    "subscription_id",
+    "suggestion",
 }
 
 JSONB_COLUMNS = {
@@ -158,6 +173,9 @@ JSONB_COLUMNS = {
     ("agent_traces", "input"),
     ("agent_traces", "output"),
     ("turns", "result"),
+    ("briefings", "pattern_sentences"),
+    ("briefings", "lines"),
+    ("briefings", "suggestion"),
 }
 
 TIMESTAMP_COLUMNS = {
@@ -184,6 +202,7 @@ TIMESTAMP_COLUMNS = {
     ("turns", "received_at"),
     ("turns", "queued_at"),
     ("turns", "finished_at"),
+    ("briefings", "generated_at"),
 }
 
 # FK: (table, column, referred_table, referred_column)
@@ -199,6 +218,10 @@ EXPECTED_FKS = {
     ("chat_messages", "user_id", "users", "id"),
     ("mcp_tokens", "user_id", "users", "id"),  # 0005 보충(CR-008)
     ("jobs", "person_id", "persons", "id"),
+    ("jobs", "schedule_id", "schedules", "id"),
+    ("jobs", "person_id", "schedules", "person_id"),
+    ("jobs", "subscription_id", "push_subscriptions", "id"),
+    ("briefings", "schedule_id", "schedules", "id"),
     ("turns", "user_id", "users", "id"),
     ("turns", "question_id", "pending_questions", "id"),
     ("chat_messages", "turn_id", "turns", "id"),
@@ -212,7 +235,7 @@ def _table(name: str):
 def test_table_name_set_matches_s3_1_exactly_and_person_embeddings_absent():
     names = set(Base.metadata.tables.keys())
     assert names == set(S3_1_TABLE_COLUMNS.keys())
-    assert len(names) == 16
+    assert len(names) == 17
     assert "person_embeddings" not in names
 
 
@@ -226,11 +249,11 @@ def test_each_table_column_set_matches_s3_1_exactly():
         )
 
 
-def test_total_column_count_equals_115_verified_by_literal_transcription_of_s3_1():
+def test_total_column_count_equals_125_verified_by_literal_transcription_of_s3_1():
     total = sum(len(cols) for cols in S3_1_TABLE_COLUMNS.values())
     actual_total = sum(len(t.columns) for t in Base.metadata.tables.values())
-    assert total == 115
-    assert actual_total == 115
+    assert total == 125
+    assert actual_total == 125
 
 
 def _check_constraints(table_name: str) -> list[CheckConstraint]:
@@ -302,7 +325,7 @@ def test_all_foreign_keys_cascade_except_a_message_outlives_its_turn():
             assert fk.ondelete == expected, f"{table.name}.{fk.parent.name} ondelete={fk.ondelete}"
             found.add((table.name, fk.parent.name, fk.column.table.name, fk.column.name))
     assert found == EXPECTED_FKS
-    assert len(found) == 13
+    assert len(found) == 17
 
 
 def test_fact_sources_has_composite_primary_key_and_no_surrogate_id_column():
@@ -353,8 +376,8 @@ def test_not_null_columns_cover_all_tool_signature_required_arguments():
 
 
 def test_jsonb_columns_have_jsonb_type():
-    """options/context/keys/input/output/result 6개 컬럼이 JSONB 타입이다."""
-    assert len(JSONB_COLUMNS) == 6
+    """JSONB_COLUMNS 의 9개 컬럼이 JSONB 타입이다."""
+    assert len(JSONB_COLUMNS) == 9
     for table_name, column_name in JSONB_COLUMNS:
         column = _table(table_name).columns[column_name]
         assert isinstance(column.type, JSONB)
@@ -391,6 +414,10 @@ EXPECTED_INDEXES = {
         ("ix_jobs_queued", "partial"),
         ("uq_jobs_promote_queued", "partial"),
         ("uq_jobs_promote_running", "partial"),
+        ("uq_jobs_briefing_open", "partial"),
+        ("uq_jobs_push_queued", "partial"),
+        ("ix_jobs_schedule_id", None),
+        ("ix_jobs_subscription_id", None),
     ],
     "turns": [("ix_turns_open", "partial"), ("uq_turns_user_id_running", "partial")],
 }
@@ -407,7 +434,7 @@ def test_all_expected_indexes_exist_with_partial_index_having_postgresql_where()
             if kind == "partial":
                 where_clause = index_by_name[index_name].dialect_options["postgresql"]["where"]
                 assert where_clause is not None
-    assert total == 20
+    assert total == 24
 
 
 def test_ddl_compiles_with_vector_1536_and_on_delete_cascade_in_postgresql_dialect():

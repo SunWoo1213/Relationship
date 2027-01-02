@@ -72,6 +72,7 @@ def test_models_and_database_agree(mig):
     with _in_mig_env(mig["env"]):
         command.upgrade(mig["cfg"], "head")
         command.check(mig["cfg"])
+        command.downgrade(mig["cfg"], "0008")
 
 
 @pytest.mark.parametrize(

@@ -213,6 +213,19 @@ def test_a_second_job_of_the_same_person_waits_for_the_first(person, answer_with
     assert claimed().id != first.id
 
 
+@pytest.mark.parametrize("briefing", ["'queued', NULL", "'running', now() + interval '1 minute'"])
+def test_a_briefing_job_is_left_alone_and_does_not_hold_up_the_promotion_of_that_person(person, briefing):
+    rows(
+        "WITH s AS (INSERT INTO schedules (person_id, title, scheduled_at) VALUES (:p, '점심', now()) RETURNING id)"
+        f" INSERT INTO jobs (kind, person_id, schedule_id, status, lease_until) SELECT 'briefing', :p, id, {briefing} FROM s",
+        p=person,
+    )
+    assert claim() is None
+    add_events(person, 5)
+    assert claimed().kind == "promote"
+    assert claim() is None
+
+
 def test_an_attempt_that_lost_its_lease_writes_nothing(person, answer_with):
     add_events(person, 5)
     first = claimed()

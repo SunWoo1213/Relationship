@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.briefing.compose import FakeBriefingComposer
 from app.briefing.run import run_briefings
@@ -525,3 +525,73 @@ def test_run_briefings_zero_due_schedules_only_writes_run_trace(db_session) -> N
     assert run_rows[0].output["selected"] == []
 
     assert _trace_rows(db_session, STEP_BRIEFING_COMPOSE) == []
+
+
+def _saved(db_session, schedule: Schedule) -> list[tuple[Any, ...]]:
+    found = db_session.execute(
+        text(
+            "SELECT version, composer, pattern_sentences, lines, suggestion, generated_at"
+            " FROM briefings WHERE schedule_id = :s"
+        ),
+        {"s": schedule.id},
+    )
+    return [tuple(row) for row in found]
+
+
+def test_a_briefing_is_saved_and_making_it_again_replaces_it_with_the_next_version(db_session) -> None:
+    person = _make_person(db_session)
+    fact = _make_fact(db_session, person, key="hobby", value="등산")
+    event = _add_event(db_session, person, occurred_at=_T0 - timedelta(days=2), content="주말에 등산을 다녀왔다")
+    db_session.add(FactSource(fact_id=fact.id, event_id=event.id))
+    db_session.flush()
+    schedule = _make_schedule(db_session, person, scheduled_at=_T0 + timedelta(hours=1))
+    basis = {"fact_keys": ["hobby"], "event_ids": []}
+    composed = ComposedBriefing(
+        pattern_sentences=[],
+        lines=[BriefingLine(text="등산을 좋아해요", basis=basis)],
+        suggestion=Suggestion(text="등산 안부를 물어보세요", basis=basis),
+        provider="fake",
+    )
+    run_briefings(_ctx(db_session), composer=_ScriptedComposer({schedule.id: composed}), trigger="scheduler")
+
+    first = _trace_rows(db_session, STEP_BRIEFING_COMPOSE)[-1]
+    assert _saved(db_session, schedule) == [
+        (
+            1,
+            "llm",
+            [],
+            [{"text": "등산을 좋아해요", "basis": basis}],
+            {"text": "등산 안부를 물어보세요", "basis": basis},
+            first.created_at,
+        )
+    ]
+
+    run_briefings(
+        _ctx(db_session), composer=FakeBriefingComposer(fail="timeout"), schedule_id=schedule.id, trigger="manual"
+    )
+
+    second = _trace_rows(db_session, STEP_BRIEFING_COMPOSE)[-1]
+    assert second.id != first.id
+    assert _saved(db_session, schedule) == [
+        (2, "template", second.output["pattern_sentences"], second.output["lines"], None, second.created_at)
+    ]
+
+
+class _BrokenNotifier:
+    def notify(self, schedule: Any, composed: ComposedBriefing) -> str:
+        raise RuntimeError("boom")
+
+
+def test_a_schedule_is_marked_briefed_only_together_with_its_briefing(db_session) -> None:
+    person = _make_person(db_session)
+    schedule = _make_schedule(db_session, person, scheduled_at=_T0 + timedelta(hours=1))
+
+    run_briefings(_ctx(db_session), composer=FakeBriefingComposer(), notifier=_BrokenNotifier(), trigger="scheduler")
+    db_session.refresh(schedule)
+    assert schedule.briefed_at is None
+    assert _saved(db_session, schedule) == []
+
+    run_briefings(_ctx(db_session), composer=FakeBriefingComposer(), trigger="scheduler")
+    db_session.refresh(schedule)
+    assert schedule.briefed_at == _T0
+    assert len(_saved(db_session, schedule)) == 1
