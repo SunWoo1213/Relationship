@@ -53,7 +53,7 @@ def add_promotion(session: Session, person_id: int) -> None:
         text(
             "INSERT INTO jobs (kind, person_id) SELECT 'promote', :p"
             " WHERE (SELECT count(*) FROM events WHERE person_id = :p AND promoted_at IS NULL) >= :n"
-            " ON CONFLICT (person_id) WHERE status = 'queued' DO NOTHING"
+            " ON CONFLICT (person_id) WHERE kind = 'promote' AND status = 'queued' DO NOTHING"
         ),
         {"p": person_id, "n": promote_min_events()},
     )
@@ -188,7 +188,7 @@ def requeue_dead(session: Session, job_id: int) -> bool:
     session.execute(
         text(
             "INSERT INTO jobs (kind, person_id) VALUES (:k, :p)"
-            " ON CONFLICT (person_id) WHERE status = 'queued' DO NOTHING"
+            " ON CONFLICT (person_id) WHERE kind = 'promote' AND status = 'queued' DO NOTHING"
         ),
         {"k": kind, "p": person_id},
     )
