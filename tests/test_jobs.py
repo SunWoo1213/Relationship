@@ -6,6 +6,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from sqlalchemy import text
 
 from app.db.session import session_scope
 from app.er.types import JudgeUnavailable
@@ -81,6 +82,26 @@ def test_the_fifth_event_makes_one_job_and_the_sixth_makes_no_more(person):
     add_events(person, 1)
     add_events(person, 1)
     assert jobs_of(person, "kind, status") == [("promote", "queued")]
+
+
+@pytest.mark.parametrize("waiting", ["status = 'queued'", "kind = 'promote' AND status = 'queued'"])
+def test_a_promotion_waits_only_once_on_the_database_before_and_after_0009(person, waiting):
+    add_events(person, 5)
+    with session_scope() as session:
+
+        def run(sql):
+            return session.execute(text(sql))
+
+        run("DROP INDEX uq_jobs_promote_queued")
+        run(f"CREATE UNIQUE INDEX uq_jobs_promote_queued ON jobs (person_id) WHERE {waiting}")
+        store.add_promotion(session, person)
+        dead = run(
+            "INSERT INTO jobs (kind, person_id, status, last_error, finished_at)"
+            f" VALUES ('promote', {person}, 'dead', 'x', now()) RETURNING id"
+        ).scalar_one()
+        assert store.requeue_dead(session, dead)
+        assert run(f"SELECT status FROM jobs WHERE person_id = {person}").scalars().all() == ["queued"]
+        session.rollback()
 
 
 def test_promotion_saves_the_fact_and_asks_the_ai_with_no_transaction_open(person, answer_with):
