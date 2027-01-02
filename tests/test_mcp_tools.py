@@ -3,7 +3,7 @@
 계획 01-plan "도구 계약 — 개정 4"를 값으로 단언한다. 롤백 픽스처(`db_session`)를 쓰므로 DB 에 행이 남지
 않는다. LLM·임베딩·외부 네트워크 0. 실 PostgreSQL 이 필요하다(`dbtest`).
 
-- 결과는 `app.api.read` 의 세 함수 결과의 `model_dump(mode="json")` 과 **같다**(브리핑은 `trace_id` 키를 뺀 것).
+- 결과는 `app.api.read` 의 세 함수 결과의 `model_dump(mode="json")` 과 **같다**.
 - 상한은 `monkeypatch` 로 줄여 본다(도구가 호출 시점에 `app.settings` 속성을 읽는다).
 - 원문 표식 `RAWMARK-7f3`·닉네임 표식 `닉표식` 은 어느 도구 결과에도 없다(D19 지킬 것 6).
 """
@@ -21,9 +21,9 @@ from sqlalchemy import func, select
 
 from app import settings
 from app.api import read
-from app.briefing.types import BRIEFING_TRACE_TOOL_NAME, STEP_BRIEFING_COMPOSE
 from app.db.models import (
     AgentTrace,
+    Briefing,
     ChatMessage,
     Event,
     FactSource,
@@ -47,7 +47,7 @@ OTHER = "mcptool-b"
 RAW = "RAWMARK-7f3 팀장님이 또 그러셨어"
 NICK = "닉표식"
 
-#: 데이터·trace 표 -- 도구 호출 전후 행 수가 같아야 하는 11개 모델(계획 "데이터·trace 표").
+#: 데이터·trace 표 -- 도구 호출 전후 행 수가 같아야 하는 12개 모델(계획 "데이터·trace 표").
 _COUNTED = (
     Person,
     PersonAlias,
@@ -58,6 +58,7 @@ _COUNTED = (
     PendingQuestion,
     PushSubscription,
     AgentTrace,
+    Briefing,
     ChatMessage,
     McpToken,
 )
@@ -87,28 +88,17 @@ def _schedule(db, person: Person, at: datetime, title: str = "주간 회의") ->
     return s
 
 
-def _compose_trace(db, schedule: Schedule, person: Person) -> AgentTrace:
-    t = AgentTrace(
-        session_id="briefing:test",
-        step=STEP_BRIEFING_COMPOSE,
-        tool_name=BRIEFING_TRACE_TOOL_NAME,
-        input={"schedule_id": schedule.id, "person_id": person.id},
-        output={
-            "schedule_id": schedule.id,
-            "person_id": person.id,
-            "composer": "template",
-            "pattern_sentences": [],
-            "lines": [{"text": "지난번에 점심을 함께했어요.", "basis": {"fact_keys": [], "event_ids": []}}],
-            "suggestion": None,
-            "push": "not_configured",
-        },
-        tokens_in=0,
-        tokens_out=0,
-        created_at=NOW - timedelta(hours=1),
+def _briefing(db, schedule: Schedule) -> None:
+    db.add(
+        Briefing(
+            schedule_id=schedule.id,
+            composer="template",
+            pattern_sentences=[],
+            lines=[{"text": "지난번에 점심을 함께했어요.", "basis": {"fact_keys": [], "event_ids": []}}],
+            generated_at=NOW - timedelta(hours=1),
+        )
     )
-    db.add(t)
     db.flush()
-    return t
 
 
 @pytest.fixture()
@@ -307,18 +297,17 @@ def test_get_person_card_other_accounts_and_missing_ids_are_not_found(db_session
 # ④ list_briefings -----------------------------------------------------------------------------
 
 
-def test_list_briefings_equals_read_dump_without_trace_id(db_session, users) -> None:
+def test_list_briefings_equals_read_dump(db_session, users) -> None:
     p = _person(db_session, "김팀장")
     s = _schedule(db_session, p, NOW + timedelta(hours=5))
-    trace = _compose_trace(db_session, s, p)
+    _briefing(db_session, s)
 
     result = tools.tool_list_briefings(db_session, UID, NOW, None)
 
     records = read.list_briefings(db_session, UID, NOW, None)
-    assert len(records) == 1 and records[0].trace_id == trace.id  # 원천에는 있다
-    expected = [{k: v for k, v in r.model_dump(mode="json").items() if k != "trace_id"} for r in records]
-    assert result == {"briefings": expected}
-    assert "trace_id" not in json.dumps(result)
+    assert result == {"briefings": [r.model_dump(mode="json") for r in records]}
+    assert len(records) == 1 and result["briefings"][0]["version"] == 1
+    assert not {"trace_id", "push"} & set(result["briefings"][0])
     assert result["briefings"][0]["schedule"]["id"] == s.id
 
 
@@ -327,8 +316,8 @@ def test_list_briefings_by_schedule_id_and_other_accounts_schedule_is_not_found(
     theirs = _person(db_session, "남의 사람", user_id=OTHER)
     my_schedule = _schedule(db_session, mine, NOW + timedelta(hours=5))
     their_schedule = _schedule(db_session, theirs, NOW + timedelta(hours=6))
-    _compose_trace(db_session, my_schedule, mine)
-    _compose_trace(db_session, their_schedule, theirs)
+    _briefing(db_session, my_schedule)
+    _briefing(db_session, their_schedule)
 
     only_mine = tools.tool_list_briefings(db_session, UID, NOW, my_schedule.id)
 
@@ -347,7 +336,7 @@ def test_no_tool_result_contains_raw_utterance_or_nickname(db_session, users) ->
     p = _person(db_session, "김팀장", aliases=("팀장님",))
     _event(db_session, p, NOW - timedelta(days=1), content="점심을 같이 먹음", raw=RAW)
     s = _schedule(db_session, p, NOW + timedelta(hours=5))
-    _compose_trace(db_session, s, p)
+    _briefing(db_session, s)
 
     dumped = json.dumps(
         [
@@ -372,7 +361,7 @@ def test_tools_do_not_change_any_table_row_counts(db_session, users) -> None:
     p = _person(db_session, "김팀장", aliases=("팀장님",))
     _event(db_session, p, NOW - timedelta(days=1))
     s = _schedule(db_session, p, NOW + timedelta(hours=5))
-    _compose_trace(db_session, s, p)
+    _briefing(db_session, s)
     before = _counts(db_session)
 
     tools.tool_list_people(db_session, UID)

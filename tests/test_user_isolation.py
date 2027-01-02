@@ -38,15 +38,12 @@ from app.api.deps import (
     get_session,
 )
 from app.briefing.compose import FakeBriefingComposer
-from app.briefing.types import (
-    BRIEFING_TRACE_TOOL_NAME,
-    STEP_BRIEFING_COMPOSE,
-    NullNotifier,
-)
+from app.briefing.types import NullNotifier
 from app.chat import work
 from app.db.models import (
     ALIAS_SOURCES,
     AgentTrace,
+    Briefing,
     Event,
     FactSource,
     PendingQuestion,
@@ -91,14 +88,14 @@ class World:
         self.a_event = self._event(self.a_person, "A 원문 ASDF")
         self.a_fact = self._fact(self.a_person, [self.a_event])
         self.a_schedule = self._schedule(self.a_person, NOW + timedelta(hours=3))
-        self.a_trace = self._briefing_trace(self.a_schedule, self.a_person)
+        self._briefing(self.a_schedule)
 
         # --- B 의 자원(A 가 건드릴 수 없어야 한다). 별칭은 A 의 언급과 같은 "민수"다 ---
         self.b_person = self._person(B_ID, "민수", "민수", fake_embedder)
         self.b_event = self._event(self.b_person, B_RAW)
         self.b_fact = self._fact(self.b_person, [self.b_event])
         self.b_schedule = self._schedule(self.b_person, NOW + timedelta(hours=5))
-        self.b_trace = self._briefing_trace(self.b_schedule, self.b_person)
+        self._briefing(self.b_schedule)
         self.b_question = self._question(B_ID, f"chat:{B_ID}")
 
     # ----- 데이터 준비 -----
@@ -150,34 +147,17 @@ class World:
         self.db.flush()
         return s
 
-    def _briefing_trace(self, schedule, person) -> AgentTrace:
-        t = AgentTrace(
-            session_id="briefing:test",
-            step=STEP_BRIEFING_COMPOSE,
-            tool_name=BRIEFING_TRACE_TOOL_NAME,
-            input={"schedule_id": schedule.id, "person_id": person.id},
-            output={
-                "schedule_id": schedule.id,
-                "person_id": person.id,
-                "pattern_trace_id": None,
-                "used_facts": [],
-                "excluded_facts": [],
-                "event_ids": [],
-                "composer": "template",
-                "pattern_sentences": [],
-                "lines": [],
-                "suggestion": None,
-                "rejected": [],
-                "llm": {"provider": "fake", "model": "fake-1"},
-                "push": "not_configured",
-            },
-            tokens_in=0,
-            tokens_out=0,
-            created_at=NOW - timedelta(hours=1),
+    def _briefing(self, schedule) -> None:
+        self.db.add(
+            Briefing(
+                schedule_id=schedule.id,
+                composer="template",
+                pattern_sentences=[],
+                lines=[],
+                generated_at=NOW - timedelta(hours=1),
+            )
         )
-        self.db.add(t)
         self.db.flush()
-        return t
 
     def _question(self, user_id, session_id, *, kind="schedule") -> PendingQuestion:
         q = PendingQuestion(
@@ -235,6 +215,7 @@ def _counts(db) -> dict[str, int]:
             "schedules": Schedule,
             "questions": PendingQuestion,
             "traces": AgentTrace,
+            "briefings": Briefing,
             "subs": PushSubscription,
         }.items()
     }
