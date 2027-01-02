@@ -69,8 +69,7 @@ function record(scheduleId: number, personId: number, name: string, title: strin
     pattern_sentences: patterns.map((sentence) => ({ key: 'pattern:conflict', sentence })),
     lines: lines.map((text) => ({ text, basis: { fact_keys: [], event_ids: [] } })),
     suggestion: suggestion === null ? null : { text: suggestion, basis: { fact_keys: [], event_ids: [] } },
-    push: `${name} 브리핑`,
-    trace_id: scheduleId * 10,
+    version: 1,
   }
 }
 

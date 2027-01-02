@@ -12,8 +12,7 @@ function record(scheduleId: number, name: string, title: string, scheduledAt: st
     pattern_sentences: [],
     lines: [{ text: lineText, basis: { fact_keys: [], event_ids: [] } }],
     suggestion: { text: `${name}에게 먼저 인사하기`, basis: { fact_keys: [], event_ids: [] } },
-    push: 'sent',
-    trace_id: scheduleId * 10,
+    version: 1,
   }
 }
 

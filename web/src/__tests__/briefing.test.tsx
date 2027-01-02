@@ -48,8 +48,7 @@ function record(
     pattern_sentences: [],
     lines: [],
     suggestion: null,
-    push: `${name} 브리핑`,
-    trace_id: scheduleId * 10,
+    version: 1,
     ...extra,
   }
 }

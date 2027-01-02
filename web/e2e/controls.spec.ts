@@ -29,8 +29,7 @@ const BRIEFING_7 = {
   pattern_sentences: [],
   lines: [{ text: '다음 달에 회사를 옮겨요', basis: { fact_keys: [], event_ids: [] } }],
   suggestion: null,
-  push: '김민수 브리핑',
-  trace_id: 70,
+  version: 1,
 }
 
 const SIGNED_IN: ApiTable = {

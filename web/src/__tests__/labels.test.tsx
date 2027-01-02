@@ -166,8 +166,7 @@ describe('FIX-039 브리핑 화면', () => {
       ],
       lines: [{ text: 'pattern:conflict 줄은 그대로', basis: { fact_keys: [], event_ids: [] } }],
       suggestion: null,
-      push: 'x',
-      trace_id: 70,
+      version: 1,
     }
     installFetch([rec])
     render(<BriefingScreen />)

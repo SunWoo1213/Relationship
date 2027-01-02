@@ -26,8 +26,7 @@ const RECORD = {
   pattern_sentences: [],
   lines: [],
   suggestion: null,
-  push: '김팀장 브리핑',
-  trace_id: 20,
+  version: 1,
 }
 const PERSONS = [{ id: 3, display_name: '김팀장', relation_tag: '직장', hierarchy: '상', last_contact_at: '2026-10-14T09:00:00+09:00', aliases: [] }]
 const CARD_3 = {

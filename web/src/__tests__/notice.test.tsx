@@ -71,8 +71,7 @@ const RECORD = {
   pattern_sentences: [],
   lines: [],
   suggestion: null,
-  push: '철수 브리핑',
-  trace_id: 20,
+  version: 1,
 }
 
 beforeEach(() => {
