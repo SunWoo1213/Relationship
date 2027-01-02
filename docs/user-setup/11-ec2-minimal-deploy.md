@@ -97,9 +97,12 @@ docker compose -f docker-compose.prod.yml logs --tail=200 backend worker
 ## 9. 갱신 · 되돌리기
 ```
 git fetch && git checkout <새 해시>
-GIT_SHA=$(git rev-parse --short HEAD) docker compose -f docker-compose.prod.yml up -d --build
+export GIT_SHA=$(git rev-parse --short HEAD)
+docker compose -f docker-compose.prod.yml build
+docker compose -f docker-compose.prod.yml stop worker backend
+docker compose -f docker-compose.prod.yml up -d
 ```
-마이그레이션은 entrypoint 가 자동으로 돈다. 되돌리기 = 직전 해시로 같은 명령(SERVER-CHECKLIST 0-4·§6).
+마이그레이션은 entrypoint 가 자동으로 돈다. 옛 `worker`·`backend` 를 먼저 끄는 까닭과 되돌리는 순서는 `docs/RUNNING.md` 의 "운영 compose 로 띄우기" 에 있다. 리비전이 바뀐 판은 직전 해시로 같은 명령을 돌리는 것만으로 되돌릴 수 없다. 스키마를 먼저 내려야 한다.
 
 ## 10. 평가 직전 기억 초기화가 필요하면
 **(CR-006 뒤, 2026-11-16)** 빈 기억으로 시작하려면 화면에서 **새 계정을 가입**한다 — 계정마다 기억이 따로다(D18). `.env` 를 바꿀 필요가 없다. `DROP`·`TRUNCATE`·`down -v` 는 쓰지 않는다(security §4). 방문자끼리 기억을 공유하지 않는다(F-fbaaae 는 P9b-auth 로 해소). 로그인 버전(리비전 0003)을 처음 반영할 때 기존 데이터가 한 번 비워지고, 그 뒤에는 옛 버전으로 되돌릴 수 없다 — 절차는 `13-user-todo-deploy.md` G 절.

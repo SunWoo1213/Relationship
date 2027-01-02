@@ -118,7 +118,7 @@
 
 **테스트.**
 - 서버 쪽: `tests/test_briefing_compose.py` · `test_briefing_inputs.py` · `test_briefing_run.py` · `test_briefing_select.py` · `test_briefing_scheduler.py` · `test_api_briefings.py`. P6-briefing 은 verifier 직접 재실행 1721 passed skip 0 · 수용 기준 34행 통과, U4~U7 은 단위마다 실 OpenAI·실서버로도 확인 — `docs/wiki/CURRENT.md` P6-briefing 항목.
-- **이번 단위(U9b) 끝에서 끝:** 일정 하나는 실제 `POST /briefings/run`, 다른 하나는 `run_briefings(trigger="scheduler")`(1분 주기 작업이 부르는 함수)로 만든 `briefing_compose` trace 를 `GET /briefings` 가 **그 trace 의 `lines`·`suggestion`·`pattern_sentences`·`composer`·`push`·`trace_id`·`generated_at` 과 값으로 같게** 돌려준다(`test_9행_…`). 같은 일정을 두 번 실행하면 두 번째 결과가 보이고, 같은 `tool_name` 의 `briefing_run`·`briefing_error` 행이 섞여도 compose 만 읽는다(`test_10행_…`; 변이 U9b-M5~M9 검출).
+- **이번 단위(U9b) 끝에서 끝:** 일정 하나는 실제 `POST /briefings/run`, 다른 하나는 `run_briefings(trigger="scheduler")`(1분 주기 작업이 부르는 함수)로 만든 브리핑을 `GET /briefings` 가 **그 실행이 남긴 `briefing_compose` trace 의 `lines`·`suggestion`·`pattern_sentences`·`composer`·`generated_at` 과 값으로 같게** 돌려준다(`test_9행_…`). 원천은 `briefings` 표다(리비전 `0009`). 같은 일정을 두 번 실행하면 두 번째 결과가 `version` 2 로 보이고, 실패 기록만 있는 일정은 나오지 않는다(`test_10행_…`).
 - 프론트: 패턴 문장·요약 줄·제안·알림 제목/본문이 **서버 문자열 그대로**(공백·꺾쇠 포함 `textContent` 동일), `basis` 같은 숨은 필드는 화면에 없음 — `P8/tests.md` briefing.test(U7-M2·M3·M7)·sw.test(U8-M3·M9).
 
 **알려진 한계 (이전 패키지 인계).** 패턴 문장이 규칙 값을 그대로 옮기고 금지 표현 목록 밖의 표현은 통과한다는 관찰이 P10 으로 넘어가 있다 — `docs/wiki/CURRENT.md` P6-briefing 항목.

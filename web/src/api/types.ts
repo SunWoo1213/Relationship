@@ -221,17 +221,15 @@ export interface BriefingPersonOut {
   display_name: string
 }
 
-/** GET /briefings 항목 하나 (저장된 briefing_compose trace). */
 export interface BriefingRecordOut {
   schedule: BriefingScheduleOut
   person: BriefingPersonOut
+  version: number
   generated_at: IsoDateTime
   composer: BriefingComposer
   pattern_sentences: BriefingPatternSentenceOut[]
   lines: BriefingLineOut[]
   suggestion: BriefingSuggestionOut | null
-  push: string
-  trace_id: number
 }
 
 export interface BriefingRunIn {

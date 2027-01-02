@@ -271,6 +271,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8000/briefings
 
 응답 어디에도 `raw_utterance`(원문) 필드는 없다 — 근거는 사실 키·이벤트 id 로만 돌려준다(`get_briefing`의 `EventOut` 결정과 같은 이유).
 
+**만든 브리핑이 남는 곳** — `briefings` 표에 일정마다 한 줄이다(리비전 `0009`). 다시 만들면 그 줄이 바뀌고 `version` 이 1 늘어난다. `schedules.briefed_at` 과 같은 트랜잭션에서 적는다. `GET /briefings` 와 MCP `list_briefings` 는 이 표만 읽는다. 답에는 `version` 이 있고 `push`·`trace_id` 는 없다. 옛 판과 근거·푸시 결과는 `agent_traces` 의 `briefing_compose` 에 남는다.
+
 **주기 작업 스위치** — 환경변수 `BRIEFING_SCHEDULER_ENABLED`(기본 꺼짐, `.env.example`에 이름만 있고 값은 비어 있다). 비우면 꺼짐, `1`이나 `true`(대소문자 무관 아님 — 정확히 이 두 문자열)만 켜짐이고, 그 밖의 값(`"0"`·`"yes"`·`"TRUE"` 등)을 주면 **앱 시작 자체가 실패**한다(`InvalidValue` — 원칙8, 조용히 꺼진 채로 넘어가지 않는다).
 
 ```bash
@@ -283,7 +285,7 @@ BRIEFING_SCHEDULER_ENABLED=1 uvicorn app.main:create_app --factory --port 8000
 **동작 확인법** — 루프가 살아 있는지는 로그로, 만든 브리핑은 DB와 trace로 확인한다:
 
 - 루프는 돌 때마다 로그에 `"message": "briefing_loop"` 한 줄을 남긴다. `due_users`가 그 주기의 대상 사용자 수다(`--log-config app/log_config.json`으로 띄웠을 때 보인다).
-- `schedules.briefed_at`이 그 실행의 `now`로 채워졌는지 직접 조회한다.
+- `schedules.briefed_at`이 그 실행의 `now`로 채워졌는지, `briefings`에 그 일정의 줄이 있는지 직접 조회한다.
 - `agent_traces`에서 `tool_name='briefing' AND step='briefing_run' AND output->>'trigger'='scheduler'`(주기 작업. 대상이 있던 주기에만 남는다) 또는 `output->>'trigger'='manual'`(수동)로 그 실행의 `briefing_run` 1행을 찾고, 같은 `session_id`로 `step='briefing_compose'`(일정마다 1행 — 근거 `used_facts`/`excluded_facts`/`lines[].basis`/`suggestion.basis`·토큰 사용량) 또는 실패 시 `step='briefing_error'`(`stage`는 `briefing`\|`compose`\|`notify` 3종만 실제로 쓰인다)를 조회한다.
 
 **패턴·사실의 세 출처** — 브리핑 직전에 `detect_patterns`를 다시 불러 `pattern:*` 사실을 최신으로 만든다(브리핑 대상 인물만, 인물 카드의 낡은 패턴까지 지우지는 않는다 — P8 인계). 브리핑에는 `pattern:*`와 `FACT_KEYS` 9종만 쓰고, 그 밖의 옛 자유 키(`소속`·`직장`·`이직` 등)는 브리핑 요약에서 빠지고 trace의 `excluded_facts`에만 남는다(삭제·수정하지 않는다).
@@ -455,6 +457,29 @@ docker compose -f docker-compose.prod.yml down                                  
 ```
 
 필수 변수 이름: `POSTGRES_USER`·`POSTGRES_PASSWORD`·`POSTGRES_DB`·`SITE_ADDRESS`(Caddy 호스트명; 로컬 스모크는 `:80`). `DATABASE_URL` 은 compose 가 비밀번호 없는 값으로 덮어쓰고 비밀번호는 `POSTGRES_PASSWORD` 로 채운다(결정 O) — `.env` 에 넣지 않는다. `OPENAI_API_KEY` 가 없으면 브리핑할 일정이 있는 주기마다 예외가 로그에 남는다. 서버 절차 전체는 `docs/user-setup/11-ec2-minimal-deploy.md`, 종료는 `12-shutdown.md`. 로컬 스모크 증거는 `docs/wiki/packages/P9-infra/evidence/*-u1-smoke-*.txt`.
+
+**새 리비전이 있는 판으로 올리기** — 옛 프로세스를 먼저 끄고 올린다. 옛 코드는 새 스키마에서 돌지 못할 수 있다. 예를 들어 리비전 `0009` 뒤에 옛 `worker` 나 `backend` 가 남아 있으면, 그 프로세스가 집은 말은 `internal_error` 로 실패한다. 이미지를 먼저 만들어 두면 서비스가 멈추는 시간이 짧다. 멈춘 사이에는 화면만 뜨고 새 말은 못 받는다. 줄에 있던 말은 새 `worker` 가 잇는다.
+
+```
+git checkout <새 해시>
+export GIT_SHA=$(git rev-parse --short HEAD)
+docker compose -f docker-compose.prod.yml --env-file <파일> build
+docker compose -f docker-compose.prod.yml --env-file <파일> stop worker backend
+docker compose -f docker-compose.prod.yml --env-file <파일> up -d     # 새 backend 가 이주를 마치고 healthy 가 된 뒤 새 worker 가 뜬다
+```
+
+이주가 5초 넘게 잠금을 기다리면 그만두고 리비전은 그대로다. `backend` 는 재시작하며 다시 해 보지만, `up -d` 가 실패로 끝났으면 `worker` 는 안 뜬 것이다. `up -d` 를 한 번 더 돌린다.
+
+**되돌리기** — 이미지만 되돌리면 옛 `backend` 가 `Can't locate revision` 으로 뜨지 못하고 화면의 모든 요청이 502 다. 새 이미지로 스키마를 먼저 내린다.
+
+```
+docker compose -f docker-compose.prod.yml --env-file <파일> stop worker backend
+GIT_SHA=<새 해시> docker compose -f docker-compose.prod.yml --env-file <파일> run --rm backend python -m alembic downgrade <옛 판의 리비전>
+git checkout <옛 해시>
+GIT_SHA=<옛 해시> docker compose -f docker-compose.prod.yml --env-file <파일> up -d --no-build     # 옛 이미지가 지워졌으면 --no-build 대신 --build
+```
+
+`downgrade` 가 "거부"로 끝나면 잃을 것이 있다는 뜻이고 아무것도 지우지 않은 것이다. 그때는 옛 판을 띄우지 않는다. `0009` 는 `agent_traces` 에 기록이 없는 브리핑이나 안 끝난 부탁·알림이 있으면 거부한다.
 
 ### 평가 데이터셋(파일럿 40건)
 
