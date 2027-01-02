@@ -53,10 +53,12 @@ from uuid import UUID
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     Double,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Index,
     Integer,
@@ -66,6 +68,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    false,
     func,
     text,
 )
@@ -239,6 +242,7 @@ class Schedule(Base):
     __tablename__ = "schedules"
     __table_args__ = (
         CheckConstraint(_SENSITIVE_CATEGORY_CHECK, name="sensitive_category_valid"),
+        UniqueConstraint("id", "person_id"),
         Index("ix_schedules_scheduled_at", "scheduled_at"),
     )
 
@@ -464,15 +468,48 @@ class Turn(Base):
 class Job(Base):
     __tablename__ = "jobs"
     __table_args__ = (
-        CheckConstraint("kind IN ('promote')", name="kind_valid"),
+        CheckConstraint("kind IN ('promote', 'briefing', 'push')", name="kind_valid"),
+        CheckConstraint(
+            "(kind = 'promote') = (schedule_id IS NULL) AND (kind = 'push') = (subscription_id IS NOT NULL)",
+            name="target_fits_kind",
+        ),
+        CheckConstraint("NOT asked OR kind = 'briefing'", name="only_briefing_is_asked"),
         CheckConstraint("status IN ('queued', 'running', 'done', 'dead')", name="status_valid"),
         CheckConstraint("(status = 'running') = (lease_until IS NOT NULL)", name="running_has_lease"),
         CheckConstraint("(status IN ('done', 'dead')) = (finished_at IS NOT NULL)", name="finished_has_time"),
         CheckConstraint("status <> 'dead' OR last_error IS NOT NULL", name="dead_has_error"),
         Index("ix_jobs_person_id", "person_id"),
         Index("ix_jobs_queued", "run_at", "id", postgresql_where=text("status = 'queued'")),
-        Index("uq_jobs_promote_queued", "person_id", unique=True, postgresql_where=text("status = 'queued'")),
-        Index("uq_jobs_promote_running", "person_id", unique=True, postgresql_where=text("status = 'running'")),
+        ForeignKeyConstraint(
+            ["schedule_id", "person_id"], ["schedules.id", "schedules.person_id"], ondelete="CASCADE"
+        ),
+        Index("ix_jobs_schedule_id", "schedule_id"),
+        Index("ix_jobs_subscription_id", "subscription_id"),
+        Index(
+            "uq_jobs_promote_queued",
+            "person_id",
+            unique=True,
+            postgresql_where=text("kind = 'promote' AND status = 'queued'"),
+        ),
+        Index(
+            "uq_jobs_promote_running",
+            "person_id",
+            unique=True,
+            postgresql_where=text("kind = 'promote' AND status = 'running'"),
+        ),
+        Index(
+            "uq_jobs_briefing_open",
+            "schedule_id",
+            unique=True,
+            postgresql_where=text("kind = 'briefing' AND status <> 'done'"),
+        ),
+        Index(
+            "uq_jobs_push_queued",
+            "schedule_id",
+            "subscription_id",
+            unique=True,
+            postgresql_where=text("kind = 'push' AND status = 'queued'"),
+        ),
     )
 
     id: Mapped[int] = _pk()
@@ -490,6 +527,32 @@ class Job(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    schedule_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    subscription_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("push_subscriptions.id", ondelete="CASCADE"), nullable=True
+    )
+    asked: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+
+
+class Briefing(Base):
+    __tablename__ = "briefings"
+    __table_args__ = (
+        CheckConstraint("version >= 1", name="version_positive"),
+        CheckConstraint("composer IN ('llm', 'template')", name="composer_valid"),
+        CheckConstraint("jsonb_typeof(pattern_sentences) = 'array'", name="pattern_sentences_is_array"),
+        CheckConstraint("jsonb_typeof(lines) = 'array'", name="lines_is_array"),
+        CheckConstraint("suggestion IS NULL OR jsonb_typeof(suggestion) = 'object'", name="suggestion_is_object"),
+    )
+
+    schedule_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("schedules.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    composer: Mapped[str] = mapped_column(Text, nullable=False)
+    pattern_sentences: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    lines: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    suggestion: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class WorkerHeartbeat(Base):

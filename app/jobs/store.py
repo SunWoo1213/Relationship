@@ -68,8 +68,9 @@ def claim(session: Session) -> ClaimedJob | None:
             "  SELECT j.id FROM jobs j"
             "  JOIN persons p ON p.id = j.person_id"
             "  JOIN users u ON u.id = p.user_id AND u.privacy_notice_version >= :notice"
-            "  WHERE j.status = 'queued' AND j.run_at <= now()"
-            "  AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.person_id = j.person_id AND r.status = 'running')"
+            "  WHERE j.kind = 'promote' AND j.status = 'queued' AND j.run_at <= now()"
+            "  AND NOT EXISTS (SELECT 1 FROM jobs r"
+            "   WHERE r.kind = 'promote' AND r.person_id = j.person_id AND r.status = 'running')"
             "  ORDER BY j.run_at, j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED)"
             " RETURNING id, attempt, kind, person_id"
         ),

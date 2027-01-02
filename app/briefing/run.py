@@ -108,7 +108,10 @@ from dataclasses import replace
 from datetime import timedelta
 from typing import Any, Literal
 
+from sqlalchemy import func
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from app.briefing.compose import BriefingComposer, template_briefing, validate_briefing
 from app.briefing.inputs import build_briefing_input
@@ -122,7 +125,7 @@ from app.briefing.types import (
     NullNotifier,
     Notifier,
 )
-from app.db.models import AgentTrace
+from app.db.models import AgentTrace, Briefing
 from app.er.types import JudgeUnavailable
 from app.llm.call import llm_trace
 from app.observability import log_step_failed
@@ -160,6 +163,14 @@ def _record_briefing_error(
         )
     )
     ctx.session.flush()
+
+
+def _save_briefing(session: Session, schedule_id: int, shown: dict[str, Any]) -> None:
+    new = insert(Briefing).values(schedule_id=schedule_id, generated_at=func.now(), **shown)
+    replaced = {name: new.excluded[name] for name in (*shown, "generated_at")}
+    session.execute(
+        new.on_conflict_do_update(index_elements=["schedule_id"], set_={**replaced, "version": Briefing.version + 1})
+    )
 
 
 def run_briefings(
@@ -203,6 +214,9 @@ def run_briefings(
                     composed, rejected = validate_briefing(briefing_input, raw)
                     composer_name = "llm"
 
+                shown = {"composer": composer_name, **composed.to_dict()}
+                _save_briefing(run_ctx.session, schedule.id, shown)
+
                 stage = _STAGE_NOTIFY
                 push_status = notifier.notify(schedule, composed)
 
@@ -229,12 +243,7 @@ def run_briefings(
                         for fact in briefing_input.excluded_facts
                     ],
                     "event_ids": [event["id"] for event in briefing_input.recent_events],
-                    "composer": composer_name,
-                    "pattern_sentences": composed.pattern_sentences,
-                    "lines": [line.to_dict() for line in composed.lines],
-                    "suggestion": (
-                        composed.suggestion.to_dict() if composed.suggestion is not None else None
-                    ),
+                    **shown,
                     "rejected": rejected,
                     "llm": {"provider": composed.provider, **llm_trace(composed.model, composed.llm_call)},
                     "push": push_status,
@@ -276,12 +285,7 @@ def run_briefings(
             {
                 "schedule_id": schedule.id,
                 "person_id": person_id,
-                "composer": composer_name,
-                "pattern_sentences": composed.pattern_sentences,
-                "lines": [line.to_dict() for line in composed.lines],
-                "suggestion": (
-                    composed.suggestion.to_dict() if composed.suggestion is not None else None
-                ),
+                **shown,
                 "push": push_status,
             }
         )
