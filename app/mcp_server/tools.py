@@ -3,8 +3,7 @@
 계약은 01-plan "도구 계약 — 개정 4" 그대로다. 조회는 **`app.api.read` 의 세 함수만** 부른다(새 SQL 0,
 LLM·임베딩 호출 0, 쓰기 0). 결과는 JSON 객체 하나(`model_dump(mode="json")`). 결과 어디에도
 `raw_utterance`·닉네임·토큰·대기 질문·대화 기록·`agent_traces` 가 없다(D19 지킬 것 6) -- 읽는 모델
-(`PersonListItemOut`·`PersonCardOut`·`BriefingRecordOut`)에 그 필드가 없고, 브리핑은 `trace_id` 키를
-추가로 뺀다(`agent_traces` 를 내보내지 않는다).
+(`PersonListItemOut`·`PersonCardOut`·`BriefingRecordOut`)에 그 필드가 없다.
 
 상한 상수는 **호출 시점에 `app.settings` 모듈 속성을 읽는다**(시험이 `monkeypatch` 로 줄인다).
 
@@ -88,12 +87,6 @@ def tool_list_briefings(
 ) -> dict[str, Any]:
     try:
         records = read.list_briefings(session, user_id, now, schedule_id)
-    except read.ScheduleNotFound:  # 없음·남의 것 -- 같은 결과
+    except read.ScheduleNotFound:
         raise McpToolError("not_found") from None
-    # `trace_id` 는 `agent_traces` 행 id 다 -- 내보내지 않는다(D19 결정 4, R5-7).
-    return {
-        "briefings": [
-            {k: v for k, v in r.model_dump(mode="json").items() if k != "trace_id"}
-            for r in records
-        ]
-    }
+    return {"briefings": [record.model_dump(mode="json") for record in records]}
